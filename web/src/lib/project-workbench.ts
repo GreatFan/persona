@@ -68,11 +68,26 @@ export function rootProjectsFromCards(cards: readonly BoardCard[]): HeaderProjec
 
 export function isProjectSession(s: Session, mid: string, projectCwd: string): boolean {
   if (s.machine_id !== mid) return false;
-  if (s.assistant || s.deleted || s.is_subagent || s.archived) return false;
+  if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) return false;
   const root = normalizeDir(projectCwd);
   if (!root) return false;
   const dirs = [s.cwd, s.workspace_cwd, s.worktree, s.repo_root].filter(Boolean) as string[];
   return dirs.some((d) => sameDirectory(d, root) || isNestedUnder(d, root));
+}
+
+/**
+ * Antigravity (agy) subagents spawned via invoke_subagent inherit the project cwd, have no `is_subagent`
+ * or `folded_under` marker on runtime rows, carry no user-facing title (defaulting to the folder name),
+ * and have no `started_by_persona` / `last_text` / `plan`. Filter them out of the project's top agent bar
+ * whenever at least one top-level session exists (they remain visible in the bottom Subagent pill/tray).
+ */
+function isUnlabeledAgySubagent(s: Session, projectCwd: string): boolean {
+  if (s.agent !== "agy" || s.source_kind !== "runtime" || s.started_by_persona) return false;
+  if (s.last_text?.trim() || s.plan) return false;
+  const title = (s.title || "").trim();
+  const folder = normalizeDir(projectCwd).split("/").filter(Boolean).pop() || "";
+  const space = (s.space_name || "").trim();
+  return Boolean(title && (title === folder || (space && title === space)));
 }
 
 export function isSessionRunning(s: Session): boolean {
@@ -112,7 +127,9 @@ export function useAllProjectSessions(): Session[] {
 }
 
 export function projectSessions(allSessions: readonly Session[], mid: string, projectCwd: string): Session[] {
-  const list = allSessions.filter((s) => isProjectSession(s, mid, projectCwd));
+  const raw = allSessions.filter((s) => isProjectSession(s, mid, projectCwd));
+  const topLevel = raw.filter((s) => !isUnlabeledAgySubagent(s, projectCwd));
+  const list = topLevel.length > 0 ? topLevel : raw;
   return list.sort((a, b) => {
     const aWork = isSessionRunning(a) ? 1 : 0;
     const bWork = isSessionRunning(b) ? 1 : 0;
