@@ -378,6 +378,7 @@ describe("lexer", () => {
   it("detects languages by extension, name and first line", () => {
     expect(languageOf("main.swift")?.id).toBe("Swift");
     expect(languageOf("App.tsx")?.id).toBe("TypeScript");
+    expect(languageOf("codec.rts")?.id).toBe("TypeScript");
     expect(languageOf("Dockerfile")?.id).toBe("Dockerfile");
     expect(languageOf(".zshrc")?.id).toBe("Shell");
     expect(languageOf("run", "#!/usr/bin/env python3")?.id).toBe("Python");

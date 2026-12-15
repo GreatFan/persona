@@ -241,7 +241,7 @@ export interface Token {
 }
 
 const BY_EXT: Record<string, string> = {
-  go: "go", ts: "typescript", tsx: "typescript", mts: "typescript", cts: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript",
+  go: "go", ts: "typescript", tsx: "typescript", mts: "typescript", cts: "typescript", rts: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript",
   cjs: "javascript", py: "python", rb: "ruby", rs: "rust", java: "java", kt: "kotlin", kts: "kotlin", swift: "swift", c: "c", h: "c",
   cc: "cpp", cpp: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", m: "objectivec", mm: "objectivec", cs: "csharp", php: "php", sh: "bash",
   bash: "bash", zsh: "bash", yaml: "yaml", yml: "yaml", json: "json", md: "markdown", markdown: "markdown", html: "xml", htm: "xml",
@@ -251,7 +251,7 @@ const BY_EXT: Record<string, string> = {
   dart: "dart", ex: "elixir", exs: "elixir", erl: "erlang", hs: "haskell", clj: "clojure", txt: "plaintext",
 };
 const BY_NAME: Record<string, string> = { makefile: "makefile", dockerfile: "dockerfile", "go.mod": "go", gemfile: "ruby", rakefile: "ruby", "cmakelists.txt": "cmake" };
-const ALIASES: Record<string, string> = { golang: "go", "c++": "cpp", "c#": "csharp", shell: "bash", objc: "objectivec", "objective-c": "objectivec", js: "javascript", ts: "typescript", py: "python", html: "xml", text: "plaintext" };
+const ALIASES: Record<string, string> = { golang: "go", "c++": "cpp", "c#": "csharp", shell: "bash", objc: "objectivec", "objective-c": "objectivec", js: "javascript", ts: "typescript", rts: "typescript", py: "python", html: "xml", text: "plaintext" };
 
 /** The grammar for a file: its language as the extension says (a linguist name or an extension), else from its path. */
 export function languageOf(language?: string, path?: string): string {

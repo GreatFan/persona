@@ -80,7 +80,7 @@ const LANGS: Record<string, Lang> = {
 };
 
 const BY_EXT: Record<string, string> = {
-  swift: "swift", go: "go", js: "js", mjs: "js", cjs: "js", jsx: "js", ts: "ts", tsx: "ts", mts: "ts", cts: "ts",
+  swift: "swift", go: "go", js: "js", mjs: "js", cjs: "js", jsx: "js", ts: "ts", tsx: "ts", mts: "ts", cts: "ts", rts: "ts",
   rs: "rust", c: "c", h: "c", cc: "c", cpp: "c", cxx: "c", hpp: "c", hh: "c", hxx: "c", m: "objc", mm: "objc",
   java: "java", kt: "kotlin", kts: "kotlin", scala: "scala", sc: "scala", groovy: "groovy", gradle: "groovy",
   cs: "csharp", dart: "dart", php: "php", css: "css", scss: "scss", less: "scss", sass: "scss", proto: "proto",

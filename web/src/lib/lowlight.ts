@@ -10,7 +10,11 @@ let shared: Promise<CommonLowlight> | null = null;
 /** The shared lowlight, loaded once; a failed chunk (the hub was redeployed under the page) is loaded again next time. */
 export function commonLowlight(): Promise<CommonLowlight> {
   // Destructured so Rollup drops the entry's `all` re-export (every grammar, ~780 kB) and keeps the common-grammar chunk.
-  shared ??= import("lowlight").then(({ createLowlight, common }) => createLowlight(common)).catch((e: unknown) => {
+  shared ??= import("lowlight").then(({ createLowlight, common }) => {
+    const ll = createLowlight(common);
+    ll.registerAlias({ typescript: ["rts"] });
+    return ll;
+  }).catch((e: unknown) => {
     shared = null;
     throw e;
   });

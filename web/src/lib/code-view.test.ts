@@ -117,6 +117,8 @@ describe("高亮", () => {
     expect(languageOf("Go")).toBe("go");
     expect(languageOf(undefined, "src/a.tsx")).toBe("typescript");
     expect(languageOf(undefined, "src/app.ts")).toBe("typescript"); // a .ts the hub sent as text (#7974)
+    expect(languageOf(undefined, "rts/service.rts")).toBe("typescript");
+    expect(languageOf("rts")).toBe("typescript");
     expect(languageOf(undefined, "Makefile")).toBe("makefile");
     expect(languageOf(undefined, "x.unknown")).toBe("");
   });

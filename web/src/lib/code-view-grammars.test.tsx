@@ -22,6 +22,7 @@ describe("code view highlighter", () => {
     act(() => root.render(<Probe />));
     await vi.waitFor(() => expect(highlightLines("x", "typescript")).not.toBeNull(), { timeout: 10_000 });
     expect(highlightLines("const a = 1", "typescript")?.[0].some((t) => t.cls)).toBe(true);
+    expect(highlightLines("const a: int32 = 1", "rts")?.[0].some((t) => t.cls)).toBe(true);
     expect(highlightLines("+++++[>+<-]", "brainfuck")).toBeNull(); // in `all`, not in `common`
     act(() => root.unmount());
   });
