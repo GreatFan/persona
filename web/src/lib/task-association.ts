@@ -1,9 +1,10 @@
 import type { Item } from "./types";
 
-const LAUNCHED = /(?:running in background with ID:?|agentId:|Monitor started \(task:?|moved to the background \(ID:?)\s*([A-Za-z0-9_-]+)/;
+const LAUNCHED = /(?:running in background with ID:?|agentId:|Monitor started \(task:?|moved to the background \(ID:?)\s*([A-Za-z0-9_-]+)|"conversationId"\s*:\s*"([A-Za-z0-9_-]+)"/;
 
 export function launchedTaskID(text: string): string | undefined {
-  return LAUNCHED.exec(text)?.[1];
+  const m = LAUNCHED.exec(text);
+  return m?.[1] || m?.[2];
 }
 
 /** Pure association for paging/cache code; importing it does not load task presentation or localization. */

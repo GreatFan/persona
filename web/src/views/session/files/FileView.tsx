@@ -50,6 +50,7 @@ import { editProblem, FileEdit } from "./FileEdit";
 import { FILE_ARCHIVE_FEATURE, isArchiveFile } from "./archive";
 import { FILE_WRITE_FEATURE } from "../../../lib/file-ops";
 import { hubHas, useStore } from "../../../lib/store";
+import { useFsLive } from "../../../lib/use-fs-live";
 import { formatNumber, t } from "../../../i18n";
 import { snapshotRevision } from "../../../lib/text-digest";
 import { findMarkdownRange, revealMarkdownRange } from "./markdown-anchor";
@@ -419,6 +420,11 @@ export function FileView({
 
   const name = f?.name || fileName(path);
   const full = f?.path || path;
+  const watchDir = dirName(full);
+  const watchDirs = useMemo(() => (watchDir && !editing ? [watchDir] : []), [watchDir, editing]);
+  useFsLive(mid, cwd || watchDir, watchDirs, false, (c) => {
+    if (!editing && watchDir && c.dirs.includes(watchDir)) doc.reload();
+  });
   const comment = !readOnly && f && commentKey(mid, sid) ? { path: full, mid, sid, cwd } : undefined;
   const canPublishReview = !readOnly && kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0 && !doc.changed && !doc.missing && !doc.error;
   const markdownTitle = kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0

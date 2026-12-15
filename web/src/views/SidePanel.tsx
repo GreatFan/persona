@@ -27,6 +27,7 @@ const FilesPanel = lazy(() => import("./session/FilesPanel").then((m) => ({ defa
 const FileViewerPanel = lazy(() => import("./session/FileViewer").then((m) => ({ default: m.FileViewerPanel })));
 const GitPanel = lazy(() => import("./session/GitPanel").then((m) => ({ default: m.GitPanel })));
 const PreviewPanel = lazy(() => import("./session/PreviewPanel").then((m) => ({ default: m.PreviewPanel })));
+const ProjectPanel = lazy(() => import("./session/ProjectPanel").then((m) => ({ default: m.ProjectPanel })));
 const ReviewPanel = lazy(() => import("./session/ReviewPanel").then((m) => ({ default: m.ReviewPanel })));
 const ChangesPanel = lazy(() => import("./session/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
 const LinkPanel = lazy(() => import("./link/LinkPanel").then((m) => ({ default: m.LinkPanel })));
@@ -900,7 +901,6 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
   return renderWithCanGoBack(controlledPanel ?? null);
 }
 
-
 /** The right-hand workspace's Overview tab (#30419, D3): the place the Agent's chat (views/chat/ChatView.tsx) draws its
  *  session overview into, so the overview keeps the chat's transcript and its jumps. It tells the window when it comes and
  *  goes; the chat looks for it by its session. */
@@ -924,7 +924,7 @@ function body(p: Panel, onClose: () => void) {
     case "review":
       return <ReviewPanel key={directoryPanelKey(p)} mid={p.mid} sid={p.sid} cwd={p.cwd} scope={p.scope} base={p.base} target={p.target} live={p.live} at={p.at} opened={p} onClose={onClose} />;
     case "changes":
-      return <ChangesPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} opened={p} onClose={onClose} />;
+      return <ChangesPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} opened={p} singleFile={Boolean(p.at?.path)} onClose={onClose} />;
     case "file":
       return <FileViewerPanel key={`${p.mid}:${p.path}:${p.line ?? ""}-${p.to ?? ""}${p.readOnly ? ":ro" : ""}:${p.navigationId ?? ""}`} mid={p.mid} sid={p.sid} path={p.path} cwd={p.cwd} line={p.line} to={p.to} markdown={p.markdown} readOnly={p.readOnly} onClose={onClose} />;
     case "link":
@@ -966,5 +966,20 @@ function body(p: Panel, onClose: () => void) {
     case "extension":
       // keyed by the page: moving between the app's pages keeps it mounted, with its state
       return <ExtensionSidePanel key={`${p.manager ?? ""}:${p.extension}/${p.ui}`} panel={p} onClose={onClose} />;
+    case "project":
+      return (
+        <ProjectPanel
+          key={`${p.mid}:${p.cwd}`}
+          mid={p.mid}
+          cwd={p.cwd}
+          title={p.title}
+          initialTab={p.tab}
+          initialSid={p.sid}
+          previews={p.previews}
+          activePreviewKey={p.activePreviewKey}
+          previewSeq={p.previewSeq}
+          onClose={onClose}
+        />
+      );
   }
 }

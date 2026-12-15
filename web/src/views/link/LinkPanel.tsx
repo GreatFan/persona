@@ -276,6 +276,14 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
             )}
             {content && content.kind !== "unsupported" && hasComments && <CommentsButton count={openCount} active={showComments} onClick={() => (showComments ? setShowComments(false) : openComments())} />}
             {content?.kind !== "unsupported" && <ContextButton onClick={() => pick("", "context")} />}
+            <IconButton
+              icon="retry"
+              label={t("link-linkpanel.reload")}
+              onClick={() => {
+                setRound((n) => n + 1);
+                comments.reload();
+              }}
+            />
             <PinnedLinkActions url={url} placement={toolbarPlacement} />
             <MoreMenu
               url={url}
@@ -571,6 +579,7 @@ function MomentsPanel({ id, url, onClose }: { id: string; url: string; onClose: 
         actions={
           <>
             {post && <ContextButton label={t("link-linkpanel.post_as_context")} onClick={() => pick(post.content?.text ?? "", "context")} />}
+            <IconButton icon="retry" label={t("link-linkpanel.reload")} onClick={() => setRound((n) => n + 1)} />
             <PinnedLinkActions url={url} placement={toolbarPlacement} />
             <MoreMenu url={url} placement={toolbarPlacement} onReload={() => setRound((n) => n + 1)} />
           </>

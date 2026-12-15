@@ -91,6 +91,9 @@ export function FilesPanel({
   readOnly,
   highlight: marked,
   kept,
+  embedded,
+  activeFile,
+  onPreviewFile,
   onShowInFolder,
   onBrowse,
   onClose,
@@ -108,6 +111,12 @@ export function FilesPanel({
   /** `path` and `file` came back with the panel (lib/panel-memory.ts): one gone since falls back quietly, the file to
    *  its folder and the folder to the session's (#25359). */
   kept?: boolean;
+  /** Embedded inside ProjectPanel: omit PanelHeader so the project's top tab bar owns the header. */
+  embedded?: boolean;
+  /** Currently previewed file path when using external overlay preview. */
+  activeFile?: string | null;
+  /** Intercept file clicks to open in a floating overlay instead of replacing the tree pane. */
+  onPreviewFile?: (path: string) => void;
   onShowInFolder?: (path: string) => void;
   onBrowse?: (path: string) => void;
   onClose: () => void;
@@ -388,16 +397,23 @@ export function FilesPanel({
   const overlayTree = Boolean(showWorkbenchTree && compact);
   const showBrowserPane = !viewing || showWorkbenchTree;
 
-  // A broken link says what it says (Info); a folder opens; a file opens in the viewer.
-  const enter = (e: FsEntry) => (e.link_broken ? setInfo({ path: joinPath(shown, e.name), entry: e }) : e.dir ? go(joinPath(shown, e.name)) : setOpen([{ path: joinPath(shown, e.name) }]));
+  // A broken link says what it says (Info); a folder opens; a file opens in the viewer (or external overlay).
+  const openFile = useCallback(
+    (p: string) => {
+      if (onPreviewFile) onPreviewFile(p);
+      else setOpen([{ path: p }]);
+    },
+    [onPreviewFile, setOpen],
+  );
+  const enter = (e: FsEntry) => (e.link_broken ? setInfo({ path: joinPath(shown, e.name), entry: e }) : e.dir ? go(joinPath(shown, e.name)) : openFile(joinPath(shown, e.name)));
   // Switching files from the workbench tree or header popover updates the viewer in place; transient overlays close without touching WORKBENCH_TREE_KEY.
   const selectFile = useCallback(
     (p: string) => {
-      setOpen([{ path: p }]);
+      openFile(p);
       setHeaderPopoverOpen(false);
       if (overlayTree && !isImagePath(p)) setTreePref(false);
     },
-    [overlayTree, setOpen],
+    [overlayTree, openFile],
   );
   const openFindHit = useCallback(
     (hit: NameHit) => {
@@ -662,7 +678,7 @@ export function FilesPanel({
     history,
     treeRoot,
     reveal,
-    activePath: viewing?.path,
+    activePath: activeFile ?? viewing?.path,
     showHidden,
     git,
     reloads,
@@ -728,7 +744,7 @@ export function FilesPanel({
               <IconButton icon="x" label={t("files-tree.hideTree")} onClick={() => setWorkbenchTree(false)} />
             )}
           </header>
-        ) : (
+        ) : !embedded ? (
           <PanelHeader
             icon="folder"
             title={t("session-filespanel.title")}
@@ -742,7 +758,7 @@ export function FilesPanel({
               />
             }
           />
-        )}
+        ) : null}
         {newMenu.anchor && (
           // ui-placement-ok: dropdown container for governed new-item actions
           <Menu

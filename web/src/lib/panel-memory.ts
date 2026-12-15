@@ -182,7 +182,7 @@ export function keptPanel(panel: Panel, place?: Place): Panel {
 // The kinds a panel can be now: one kept by an older version of the page (the plan's before #5156) is not brought back.
 // A task's and an Agent's are (#5424): opened in the side panel from a Persona chat, they go and come back with it; one
 // kept while Agents opened as pages (lib/agent-open.ts) is not reopened then.
-const KINDS = new Set<Panel["kind"]>(["files", "git", "review", "changes", "file", "link", "preview", "background", "task", "agent"]);
+const KINDS = new Set<Panel["kind"]>(["files", "git", "review", "changes", "file", "link", "preview", "background", "task", "agent", "project"]);
 
 /** The panel session `key` comes back with, if any and none is open (a link, a task: they stay across pages, and are not
  *  replaced; the session's is kept for the next time). */

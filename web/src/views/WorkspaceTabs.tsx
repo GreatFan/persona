@@ -46,6 +46,7 @@ export function panelLabel(p: Panel) {
   if (p.kind === "extension") return t("extensions-extensionslots.extensions");
   if (p.kind === "card-details") return t("ui-disclosure.details");
   if (p.kind === "message") return t("chat-messagepins.panel_title");
+  if (p.kind === "project") return p.title;
   if (p.kind === "screen") return t("sidepanel.screen");
   if (p.kind === "terminal") return t("session-terminalpanel.title");
   if (p.kind === "overview") return t("chat-chatview.session_overview");

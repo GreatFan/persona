@@ -147,6 +147,8 @@ import {
 import { projectConversationChrome } from "./conversation-chrome-placements";
 import { ComposerLayout, ComposerStatus } from "./composer-layout/host";
 import { resolveComposerLayout } from "./composer-layout/resolve";
+const SubagentActivityBar = lazyPage(() => import("./SubagentActivityBar").then((m) => m.SubagentActivityBar));
+const MainHeaderProjects = lazyPage(() => import("./MainHeaderProjects").then((m) => m.MainHeaderProjects));
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
 import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./ModelPill";
 import { mainDefault, subscribeModelLists, switchRefused } from "../../lib/session-models";
@@ -237,7 +239,7 @@ import { CardReplyPlaces, cardReplyPlaces } from "../../lib/card-reply-place";
 import { sessionMarkName } from "../../ui/AgentMark";
 import { avatarParts, CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
 import { sessionAgentName } from "../../lib/agent-kind";
-import { AssistantActionBar, DayLine, FeedLineView, QuickResultCard, RouteChip } from "../assistant/Tasks";
+import { AssistantActionBar, DayLine, FeedLineView, QuickResultCard, RouteChip, type AssistantActionBarSlot } from "../assistant/Tasks";
 import type { DecisionScroll } from "../assistant/decision-scroll";
 import { groupAssistantLines, HandoffFeedRun, HandoffGroupStateContext, InboxForwardFeedRun } from "../assistant/Handoff";
 import { decisionKey, taskDecisionCards, type DecisionCard } from "../../lib/decision-pager";
@@ -818,12 +820,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const detached = windowKey !== undefined;
   const transcriptOwner = useRef<object>({});
   useEffect(() => {
-    if (!embedded) publishTranscript(transcriptOwner.current, mid, sid, live);
+    publishTranscript(transcriptOwner.current, mid, sid, live, !embedded);
   }, [embedded, mid, sid, live]);
   useEffect(() => {
-    if (embedded) return;
     return () => unpublishTranscript(transcriptOwner.current, mid, sid);
-  }, [embedded, mid, sid]);
+  }, [mid, sid]);
   // a conversation that moved between Claude Code and Codex (#5054): its earlier sessions read above the live one, as
   // one conversation; without engine_history this is the transcript as it is
   const earlier = useEarlierStretches(mid, sid, assistant || detached ? undefined : session?.engine_history, tr);
@@ -3431,7 +3432,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // can use that feedback without adding an empty row to the transcript.
   const dockTurnClock = Boolean(chromePlacements.showRunningStatusBar && session && dockBarShown && runningWorking && !backgroundOnly && !wait && !subtasks && !command);
   const ctx = useMemo<ChatContextValue>(
-    () => ({ tasks, subagents: assistant ? NO_SUBAGENTS : (subagents ?? NO_SUBAGENTS), scope: `${mid}/${sid}:`, jumpToCall: jump, workflowCalls: wfCalls, lineStyle, collaborationRoles, manager: skillManager, harness, opening: openingId && openingOrigin ? { id: openingId, origin: openingOrigin, opened_by: openingBy, manager: openingManager } : undefined, closeoutSegment: closeoutSegment?.id, children: places, embedded, windowHistory: segs.length >= CHAT_WINDOW_MIN_SEGMENTS, windowDrawn, suppressWindowMount, registerJumpSettled }),
+    () => ({ tasks, subagents: subagents ?? NO_SUBAGENTS, scope: `${mid}/${sid}:`, jumpToCall: jump, workflowCalls: wfCalls, lineStyle, collaborationRoles, manager: skillManager, harness, opening: openingId && openingOrigin ? { id: openingId, origin: openingOrigin, opened_by: openingBy, manager: openingManager } : undefined, closeoutSegment: closeoutSegment?.id, children: places, embedded, windowHistory: segs.length >= CHAT_WINDOW_MIN_SEGMENTS, windowDrawn, suppressWindowMount, registerJumpSettled }),
     [tasks, subagents, assistant, mid, sid, jump, wfCalls, lineStyle, collaborationRoles, skillManager, harness, openingId, openingOrigin, openingBy, openingManager, closeoutSegment, places, embedded, segs.length, windowDrawn, registerJumpSettled],
   );
   // ── "Search in chat" (ChatSearch.tsx, Android ChatSearchState): where the reader was when it opened, going to a hit (the
@@ -4809,13 +4810,44 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             {short && queue && <div className="min-w-0 flex-1">{queue}</div>}
           </div>
         )}
+        {(!assistant || takeover) && tr.items.some((it) => it.kind === "tool_use" && (it.tool_name === "Agent" || it.tool_name === "Task")) && (
+          <Suspense fallback={null}>
+            <SubagentActivityBar
+              mid={mid}
+              items={tr.items}
+              tasks={tasks}
+              subagents={subagents}
+              interactions={interactions}
+              liveTurn={runningWorking}
+              onJump={jump}
+            />
+          </Suspense>
+        )}
         {assistant && (
           <>
             <AssistantActionBar key={sid} conversation={sid} ownAsks={actionBarAsks} turnAsks={turnSplit.turn} taskDecisions={taskDecisions}
               focusDecision={commandReveal?.pending ? `${commandReveal.id}\0c${commandReveal.seq}` : routeCardKey}
               inCall={takeover} turnItems={turnSplit.turn.length ? tr.items : undefined} openDecisionSource={openDecisionSource} sourceOpen={decisionDrill !== null}
               decisionScroll={decisionScroll} jump={jumpByDecision ? inlineJump : undefined}
-              replying={foregroundWorking || (streaming && foreground)} onDecisionCardShownChange={setAssistantDecisionCardShown} />
+              replying={foregroundWorking || (streaming && foreground)} onDecisionCardShownChange={setAssistantDecisionCardShown}
+              extraSlot={
+                tr.items.some((it) => it.kind === "tool_use" && (it.tool_name === "Agent" || it.tool_name === "Task"))
+                  ? (slot: AssistantActionBarSlot) => (
+                      <Suspense fallback={null}>
+                        <SubagentActivityBar
+                          mid={mid}
+                          items={tr.items}
+                          tasks={tasks}
+                          subagents={subagents}
+                          interactions={interactions}
+                          liveTurn={runningWorking}
+                          onJump={jump}
+                          slot={slot}
+                        />
+                      </Suspense>
+                    )
+                  : undefined
+              } />
             {!takeover && <RouteChip conversation={sid} />}
             {/* items handed to this conversation that are still open ("Wrap up", #5932) are an entry in the capsule
                 row above, not a second row of chips of their own (#24989) */}
@@ -6002,6 +6034,7 @@ export const Header = memo(function Header({
           </h1>
         )}
         {!editing && chrome?.beside}
+        {!editing && assistant && main && !chrome && <Suspense fallback={null}><MainHeaderProjects /></Suspense>}
         {!editing && switchedMachine && session && (
           <span
             data-assistant-execution-machine={session.execution_machine_id}
@@ -6142,6 +6175,7 @@ export const Header = memo(function Header({
   );
 });
 
+/** Inline project pills beside the Main Chat title: opens the right-side Project Workbench panel. */
 /** Before the title (#5421, cindy's AgentDeviceIndicator): the Agent's mark with the signal arc of "on another computer" (an
  *  Agent always runs on one of your computers, never in this page), "Agent runs on {computer}" on hover. While that
  *  computer is offline the mark dims and the hover says it goes on once the computer is back. */

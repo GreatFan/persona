@@ -25,6 +25,7 @@ import { useChatCardTapGuard } from "./card-tap-guard";
 import { DecisionCardContext, useDecisionEditor } from "./decision-card";
 import { CommandInputCard } from "./CommandInputCard";
 import { RowConfirm } from "../settings/SettingsParts";
+import { useChatContext } from "./chat-context";
 import { Card, permissionFrom, resolve, useCardKeys } from "./Interactions";
 import { CardDetails, CardFold, CardText, WholeText } from "./CardDetails";
 import { SettingsApprovalDiff, settingsApprovalDiff } from "./SettingsApprovalDiff";
@@ -379,7 +380,9 @@ function settingsTextChange(ix: Interaction): SettingsTextChange | null {
 export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, complex = approvalAction(ix).complex }: { ix: Interaction; complex?: boolean } & SourceLink) {
   // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
   // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
-  const from = sourceLabel ?? permissionFrom(ix);
+  const scope = useChatContext().scope;
+  const parentSid = scope ? scope.slice(scope.indexOf("/") + 1).replace(/:$/, "") : undefined;
+  const from = sourceLabel ?? permissionFrom(ix, parentSid || undefined);
   // a plain left click or a keyboard Enter goes to onOpenSource; modifier and middle clicks, and a link with no
   // callback, keep the browser's own navigation (new tab, new window, copy link)
   const openSource = (e: MouseEvent<HTMLAnchorElement>) => {

@@ -14,7 +14,66 @@ import { followSubagentLink } from "./subagent-link";
 export const MAX_PANEL_HISTORY = 8;
 
 const PANEL_SEL = "[data-side-panel]";
+const PROJECT_PANEL_SEL = "[data-project-panel]";
+const PROJECT_PREVIEW_TAB_SEL = "[data-project-preview-tab]";
+const PROJECT_OVERLAY_SEL = "[data-project-preview-overlay]";
 const TRIGGER_EVENTS = ["click", "keydown", "submit"] as const;
+
+let projectOverlayHandler: ((item: ProjectPreview) => void) | null = null;
+let defaultMainProjectProvider: (() => { mid: string; cwd: string; title: string } | null) | null = null;
+
+export function registerProjectOverlayHandler(fn: ((item: ProjectPreview) => void) | null) {
+  projectOverlayHandler = fn;
+}
+
+export function registerDefaultMainProjectProvider(fn: (() => { mid: string; cwd: string; title: string } | null) | null) {
+  defaultMainProjectProvider = fn;
+}
+
+export function projectPreviewKey(p: ProjectPreview): string {
+  switch (p.kind) {
+    case "file":
+      return `file:${p.mid}:${p.path}${p.readOnly ? ":ro" : ""}`;
+    case "link":
+      return `link:${p.manager ?? ""}:${p.url}`;
+    case "review":
+      return `review:${p.mid}:${p.sid}:${p.at?.path ?? ""}`;
+    case "changes":
+      return `changes:${p.mid}:${p.sid}:${p.at?.path ?? p.turn ?? ""}`;
+  }
+}
+
+export function closeProjectPreview(key: string, fallbackTab: "agent" | "files" | "git" = "agent") {
+  if (current?.kind !== "project") return;
+  const list = (current.previews ?? []).filter((e) => e.key !== key);
+  let nextActive = current.activePreviewKey;
+  let nextTab = current.tab;
+  if (nextActive === key) {
+    const oldList = current.previews ?? [];
+    const oldIdx = oldList.findIndex((e) => e.key === key);
+    const neighbor = list[Math.min(oldIdx, list.length - 1)];
+    if (neighbor) {
+      nextActive = neighbor.key;
+    } else {
+      nextActive = undefined;
+      if (nextTab === "preview") nextTab = fallbackTab;
+    }
+  }
+  current = {
+    ...current,
+    previews: list.length ? list : undefined,
+    activePreviewKey: nextActive,
+    tab: nextTab,
+  };
+  emit();
+}
+
+export function activateProjectPreview(key: string) {
+  if (current?.kind !== "project") return;
+  if (!(current.previews ?? []).some((e) => e.key === key)) return;
+  current = { ...current, activePreviewKey: key, tab: "preview" };
+  emit();
+}
 
 export interface OpenPanelOptions {
   /** A file link click can start a video once. This never belongs to saved panel state. */
@@ -150,7 +209,20 @@ export type Panel =
   /** A conversation message opened beside the chat for side-by-side reading (#25420): reads live text from
    *  `useMessagePins(mid, sid)` when pinned, or falls back to the carried snapshot so opening from the message menu
    *  works smoothly without pinning first or extra network calls. Session-scoped: closes on conversation switch. */
-  | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string };
+  | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string }
+  /** A project workbench opened from the Main Chat header pills: Agent / Files / Git tabs on the right + multi-file preview tabs + center Main Chat overlay. */
+  | { kind: "project"; mid: string; cwd: string; title: string; tab?: "agent" | "files" | "git" | "preview"; sid?: string; previews?: ProjectPreviewEntry[]; activePreviewKey?: string; previewSeq?: number };
+
+export type ProjectPreview =
+  | Extract<Panel, { kind: "file" }>
+  | Extract<Panel, { kind: "link" }>
+  | Extract<Panel, { kind: "review" }>
+  | Extract<Panel, { kind: "changes" }>;
+
+export interface ProjectPreviewEntry {
+  key: string;
+  item: ProjectPreview;
+}
 
 /** Files and Git state belongs to a directory even when that workspace has no Agent/session ID. */
 export function directoryPanelKey(panel: { mid: string; sid: string; cwd: string }): string {
@@ -173,15 +245,82 @@ const listeners = new Set<() => void>();
 
 let tracking = false;
 let trigger: EventTarget | null = null;
+let lastOrigin: { fromProjectPanel: boolean; fromPreviewTab: boolean; fromOverlay: boolean; fromMain: boolean; at: number } | null = null;
+let originListening = false;
+
+function inSelector(n: EventTarget | Node | null | undefined, sel: string): boolean {
+  if (!(n instanceof Node)) return false;
+  return Boolean((n instanceof Element ? n : n.parentElement)?.closest(sel));
+}
 
 function inSidePanel(n: EventTarget | Node | null | undefined): boolean {
-  if (!(n instanceof Node)) return false;
-  return Boolean((n instanceof Element ? n : n.parentElement)?.closest(PANEL_SEL));
+  return inSelector(n, PANEL_SEL);
+}
+
+function isProjectPreviewable(p: Panel): p is ProjectPreview {
+  return p.kind === "file" || p.kind === "link" || p.kind === "review" || p.kind === "changes";
+}
+
+function recordOriginFromEvent(e: Event) {
+  const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+  let fromProjectPanel = false;
+  let fromPreviewTab = false;
+  let fromOverlay = false;
+  let fromMain = false;
+  for (const node of path) {
+    if (!(node instanceof Element)) continue;
+    if (!fromProjectPanel && node.matches(PROJECT_PANEL_SEL)) fromProjectPanel = true;
+    if (!fromPreviewTab && node.matches(PROJECT_PREVIEW_TAB_SEL)) fromPreviewTab = true;
+    if (!fromOverlay && node.matches(PROJECT_OVERLAY_SEL)) fromOverlay = true;
+    if (!fromMain && node.tagName === "MAIN") fromMain = true;
+  }
+  if (!fromProjectPanel && !fromOverlay && !fromMain && e.target instanceof Node) {
+    fromProjectPanel = inSelector(e.target, PROJECT_PANEL_SEL);
+    fromPreviewTab = inSelector(e.target, PROJECT_PREVIEW_TAB_SEL);
+    fromOverlay = inSelector(e.target, PROJECT_OVERLAY_SEL);
+    fromMain = inSelector(e.target, "main");
+  }
+  lastOrigin = { fromProjectPanel, fromPreviewTab, fromOverlay, fromMain, at: performance.now() };
+}
+
+function ensureOriginListener() {
+  if (typeof window === "undefined" || originListening) return;
+  originListening = true;
+  window.addEventListener("pointerdown", recordOriginFromEvent, true);
+  window.addEventListener("mousedown", recordOriginFromEvent, true);
+  window.addEventListener("click", recordOriginFromEvent, true);
+  window.addEventListener("keydown", recordOriginFromEvent, true);
+}
+
+function detectClickOrigin() {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (trigger !== null) {
+    const fromOverlay = inSelector(trigger, PROJECT_OVERLAY_SEL);
+    const fromPreviewTab = inSelector(trigger, PROJECT_PREVIEW_TAB_SEL);
+    const fromProjectPanel = inSelector(trigger, PROJECT_PANEL_SEL);
+    const fromMain = inSelector(trigger, "main");
+    if (fromOverlay || fromProjectPanel || fromMain) {
+      return { fromProjectPanel, fromPreviewTab, fromOverlay, fromMain };
+    }
+  }
+  if (lastOrigin && performance.now() - lastOrigin.at < 600) {
+    return lastOrigin;
+  }
+  if (active) {
+    return {
+      fromProjectPanel: inSelector(active, PROJECT_PANEL_SEL),
+      fromPreviewTab: inSelector(active, PROJECT_PREVIEW_TAB_SEL),
+      fromOverlay: inSelector(active, PROJECT_OVERLAY_SEL),
+      fromMain: inSelector(active, "main"),
+    };
+  }
+  return { fromProjectPanel: false, fromPreviewTab: false, fromOverlay: false, fromMain: false };
 }
 
 function onCapture(e: Event) {
   const t = e.target;
   trigger = t;
+  recordOriginFromEvent(e);
   queueMicrotask(() => {
     if (trigger === t) trigger = null;
   });
@@ -243,6 +382,8 @@ function panelTargetKey(p: Panel): string {
       return `screen:${p.mid}`;
     case "extension":
       return `extension:${p.manager ?? ""}:${p.extension}/${p.ui}`;
+    case "project":
+      return `project:${p.mid}:${p.cwd}`;
   }
 }
 
@@ -273,8 +414,63 @@ export function preloadSidePanel() {
 export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
   if (p) preloadSidePanel();
   pendingVideo = p?.kind === "file" && options?.playVideo ? p : null;
+  ensureOriginListener();
   // a subagent's conversation is not opened (#5030): its parent's chat, at the subagent's card
   if (p?.kind === "agent") p = { ...p, sid: followSubagentLink(p.mid, p.sid) };
+
+  // Route document/file/change clicks cleanly when the Project Workbench is active (or when on Main Chat with projects):
+  // 1) Clicks from inside the right ProjectPanel (e.g. Workspace Agent chat) or center overlay -> center Main Chat overlay.
+  // 2) Clicks from Main Chat (or inside a right-side preview tab itself) -> multi-file scrollable preview tabs in ProjectPanel.
+  if (p && !options?.replace && isProjectPreviewable(p)) {
+    const origin = detectClickOrigin();
+
+    if (current?.kind === "project") {
+      if ((origin.fromProjectPanel && !origin.fromPreviewTab) || origin.fromOverlay) {
+        if (projectOverlayHandler) {
+          projectOverlayHandler(p);
+          return;
+        }
+      } else if (p.kind === "file" || p.kind === "link") {
+        const key = projectPreviewKey(p);
+        const existing = current.previews ?? [];
+        const has = existing.some((e) => e.key === key);
+        const nextPreviews = has
+          ? existing.map((e) => (e.key === key ? { key, item: p } : e))
+          : [...existing, { key, item: p }];
+        current = {
+          ...current,
+          tab: "preview",
+          previews: nextPreviews,
+          activePreviewKey: key,
+          previewSeq: (current.previewSeq ?? 0) + 1,
+        };
+        setTracking(true);
+        emit();
+        return;
+      }
+    } else if (!current && (p.kind === "file" || p.kind === "link") && typeof document !== "undefined") {
+      const hasMainProjects = Boolean(document.querySelector("[data-header-projects]"));
+      const fromMain = origin.fromMain || (!origin.fromProjectPanel && !origin.fromOverlay);
+      const first = hasMainProjects && fromMain ? defaultMainProjectProvider?.() : null;
+      if (first) {
+        const key = projectPreviewKey(p);
+        current = {
+          kind: "project",
+          mid: first.mid,
+          cwd: first.cwd,
+          title: first.title,
+          tab: "preview",
+          previews: [{ key, item: p }],
+          activePreviewKey: key,
+          previewSeq: 1,
+        };
+        setTracking(true);
+        emit();
+        return;
+      }
+    }
+  }
+
   // what had the focus when the panel opened (its header button): closing gives the focus back to it (#5155). Called
   // from the click, before the panel renders, so it is never something inside the panel; a panel replacing another keeps
   // the first one's, except an overview detail, which returns to the overview row that opened it.
@@ -362,8 +558,10 @@ export function togglePanel(p: Panel) {
   const sameKind = c && c.kind === p.kind && (
     c.kind === "usage"
     || (c.kind === "extension" && panelTargetKey(c) === panelTargetKey(p))
+    || (c.kind === "project" && p.kind === "project" && c.mid === p.mid && c.cwd === p.cwd)
     || (
-      "mid" in c && "mid" in p && c.mid === p.mid
+      c.kind !== "project"
+      && "mid" in c && "mid" in p && c.mid === p.mid
       && ("sid" in c && "sid" in p ? c.sid === p.sid : true)
       && (c.kind === "message" && p.kind === "message" ? c.id === p.id : true)
     )

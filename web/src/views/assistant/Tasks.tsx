@@ -616,14 +616,24 @@ const NO_DECISIONS: readonly DecisionCard[] = [];
 const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) => module.DecisionDock));
 const LazyAssistantTray = lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
+export interface AssistantActionBarSlot {
+  closeOther: () => void;
+  otherOpen: boolean;
+  trayHost: HTMLDivElement | null;
+  onOpenChange: (open: boolean) => void;
+}
+
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
-  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange }: {
+  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange, extraSlot }: {
   conversation: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
   turnItems?: readonly Item[]; openDecisionSource?: (card: DecisionCard, target?: string) => void; sourceOpen?: boolean;
   decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode; replying?: boolean;
   onDecisionCardShownChange?: (shown: boolean) => void;
+  extraSlot?: (slot: AssistantActionBarSlot) => ReactNode;
 }) {
   const [tray, setTrayNow] = useState<AssistantTray | null>(null);
+  const [extraOpen, setExtraOpen] = useState(false);
+  const [trayHost, setTrayHost] = useState<HTMLDivElement | null>(null);
   const publicPlacements = usePublicUIPlacements();
   const phoneViewport = useMedia(PHONE);
   const narrow = useMedia(NARROW);
@@ -864,13 +874,13 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       </Suspense>
     );
   }
-  const showCapsuleRow = hasDecisions || showNextOwn || entryKeys.length > 0 || Boolean(jump);
+  const showCapsuleRow = hasDecisions || showNextOwn || entryKeys.length > 0 || Boolean(jump) || Boolean(extraSlot);
   if (!hasDecisions && !trayPanel && !showCapsuleRow) return null;
   return (
     // shrinks with the dock (ChatView's DOCK_MAX): an open tray or decision pager gives up its height and scrolls
     // inside, instead of standing taller than the dock and leaving its bottom (a card's answer row) and the entries
     // under the composer; closed it is the capsules alone, which never give way to the cards over them (#10347, #11794)
-    <div ref={bar} className={cx("flex min-h-0 flex-col gap-2", !activeTray && !(hasDecisions && pagerShown) ? "shrink-0" : "shrink")} data-assistant-actionbar>
+    <div ref={bar} className={cx("flex min-h-0 flex-col gap-2", !activeTray && !extraOpen && !(hasDecisions && pagerShown) ? "shrink-0" : "shrink")} data-assistant-actionbar>
       {hasDecisions && (
         <Suspense fallback={null}>
           <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}
@@ -880,6 +890,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         </Suspense>
       )}
       {trayPanel}
+      {extraSlot && <div ref={setTrayHost} className="contents" />}
       {/* The entries are the dock's old "All" / task capsules (DOCK_CAPSULE), content-wide at the leading edge; the
           open tray is the selected capsule. The scroller pads by a capsule's touch area beyond it (6 px, #24551) and
           takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping
@@ -890,6 +901,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
           <div ref={entriesRow} className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
             <span ref={setEntrySlot} className="contents" />
             {capsules}
+            {extraSlot?.({ closeOther: () => setTray(null), otherOpen: Boolean(activeTray), trayHost, onOpenChange: setExtraOpen })}
           </div>
           {jump}
         </div>

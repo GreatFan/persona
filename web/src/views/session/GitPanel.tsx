@@ -10,9 +10,11 @@ import {
   gitLetter,
   hasUnstaged,
   isStaged,
+  joinPath,
   refNames,
   splitDiff,
   syncBadge,
+  type FsListing,
   type GitCommit,
   type GitDiff,
   type GitFile,
@@ -59,10 +61,39 @@ type View =
   | { kind: "pr" }
   | { kind: "prCreate" };
 
+export type GitDiffPreviewRequest =
+  | { kind: "diff"; key: string; mid: string; sid: string; root: string; cwd: string; file: GitFile; staged: boolean; at?: GitSpot }
+  | { kind: "commitFile"; key: string; mid: string; sid: string; root: string; cwd: string; commit: GitCommit; file: GitFile; diff: string; truncated: boolean; at?: GitSpot };
+
 const PAGE = 50;
 
-export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: string; cwd: string; at?: GitSpot; onClose: () => void }) {
+export function GitPanel({
+  mid,
+  sid,
+  cwd,
+  at,
+  embedded,
+  activePreviewKey,
+  onPreviewDiff,
+  repoCounts,
+  onRepoStatus,
+  onClose,
+}: {
+  mid: string;
+  sid: string;
+  cwd: string;
+  at?: GitSpot;
+  embedded?: boolean;
+  activePreviewKey?: string | null;
+  onPreviewDiff?: (req: GitDiffPreviewRequest) => void;
+  repoCounts?: Record<string, number>;
+  onRepoStatus?: (repoPath: string, fileCount: number) => void;
+  onClose: () => void;
+}) {
   const base = `/machines/${enc(mid)}/git`;
+  const [subRepos, setSubRepos] = useState<{ name: string; path: string }[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
+  const activeCwd = selectedRepo ?? cwd;
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -73,7 +104,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   const [reloads, setReloads] = useState(0);
   const lastReload = useRef(reloads);
   const head = useRef<string | undefined>(undefined);
-  const scope = JSON.stringify([base, cwd]);
+  const scope = JSON.stringify([base, activeCwd]);
   const prevScope = useRef(scope);
   const loadMoreAc = useRef<AbortController | null>(null);
   // The status changed on the computer (lib/fs-live.ts): read it again without the panel showing a spinner.
@@ -90,13 +121,47 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
     };
   }, []);
 
-  useFsLive(mid, cwd, [], true, (c) => c.git && setLive((n) => n + 1));
+  useEffect(() => {
+    setSubRepos([]);
+    setSelectedRepo(null);
+  }, [cwd]);
+
+  const inReposParent = /\/repos\/[^/]+$/.test(cwd) ? cwd.replace(/\/[^/]+$/, "") : "";
+  const shouldDiscoverRepos = Boolean(inReposParent) || Boolean(status && !status.is_repo && selectedRepo === null);
+
+  useEffect(() => {
+    if (!cwd || !shouldDiscoverRepos) return;
+    const reposDir = inReposParent || joinPath(cwd, "repos");
+    const ac = new AbortController();
+    api<FsListing>(`/machines/${enc(mid)}/fs?path=${enc(reposDir)}&cwd=${enc(cwd)}`, { signal: ac.signal })
+      .then((l) => {
+        const found = (l.entries ?? [])
+          .filter((e) => e.dir && !e.name.startsWith("."))
+          .map((e) => ({ name: e.name, path: joinPath(reposDir, e.name) }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setSubRepos(found);
+        if (found.length > 0 && !inReposParent && selectedRepo === null) {
+          setSelectedRepo(found[0].path);
+        }
+      })
+      .catch(() => {
+        // Not a multi-repo container with repos/: keep normal single-repo behavior.
+      });
+    return () => ac.abort();
+  }, [mid, cwd, inReposParent, shouldDiscoverRepos, selectedRepo]);
+
+  const pickRepo = (repoPath: string) => {
+    if (repoPath === activeCwd) return;
+    setSelectedRepo(repoPath);
+  };
+
+  useFsLive(mid, activeCwd, [], true, (c) => c.git && setLive((n) => n + 1));
   // The writes (#6121), on a hub that has them: each answers the status as it is after it.
   const writable = useStore((s) => s.features.includes("git_write"));
   const reviews = useStore((s) => s.features.includes(REVIEW_FEATURE));
   const writer = useGitWrite(
     base,
-    cwd,
+    activeCwd,
     (s) => {
       if (head.current !== s.head?.hash) {
         loadMoreAc.current?.abort();
@@ -112,7 +177,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
     () => setLive((n) => n + 1),
   );
   // The branch's pull request (#6121), read through gh on that computer.
-  const pr = useGitPR(base, cwd, status, writable);
+  const pr = useGitPR(base, activeCwd, status, writable);
 
   useEffect(() => {
     const scopeChanged = prevScope.current !== scope;
@@ -130,12 +195,12 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
       shown.current = false;
       opened.current = undefined;
     }
-    if (!cwd) {
+    if (!activeCwd) {
       setLoading(false);
       return;
     }
     const ac = new AbortController();
-    const silent = !scopeChanged && live > 0 && reloads === lastReload.current;
+    const silent = !scopeChanged && live > 0 && reloads === lastReload.current && shown.current;
     lastReload.current = reloads;
     if (!silent) {
       loadMoreAc.current?.abort();
@@ -143,10 +208,11 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
       setLoadingMore(false);
       setLoading(true);
     }
-    api<GitStatus>(`${base}/status?cwd=${enc(cwd)}`, { signal: ac.signal })
+    api<GitStatus>(`${base}/status?cwd=${enc(activeCwd)}`, { signal: ac.signal })
       .then((s) => {
         if (ac.signal.aborted) return;
         setStatus(s);
+        if (s.is_repo) onRepoStatus?.(activeCwd, s.files.length);
         // a silent read keeps the older pages the reader loaded, unless a commit moved the history under them
         if (!silent || head.current !== s.head?.hash) {
           loadMoreAc.current?.abort();
@@ -167,7 +233,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
       })
       .finally(() => !ac.signal.aborted && setLoading(false));
     return () => ac.abort();
-  }, [base, cwd, scope, reloads, live]);
+  }, [base, activeCwd, scope, reloads, live]);
 
   const loadMore = async () => {
     if (!status || loadMoreAc.current) return;
@@ -177,7 +243,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
     setLoadingMore(true);
     try {
       const r = await api<{ commits: GitCommit[]; has_more?: boolean }>(
-        `${base}/log?cwd=${enc(cwd)}&skip=${status.commits.length + older.length}&limit=${PAGE}`,
+        `${base}/log?cwd=${enc(activeCwd)}&skip=${status.commits.length + older.length}&limit=${PAGE}`,
         { signal: ac.signal },
       );
       if (ac.signal.aborted || head.current !== requestedHead) return;
@@ -284,17 +350,54 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   return (
     <>
       <div className={cx("flex min-h-0 flex-1 flex-col", top && "hidden")}>
-        <PanelHeader
-          icon="git"
-          title="Git"
-          subtitle={status?.is_repo ? [status.branch || t("session-gitpanel.detached_head"), syncBadge(status)].filter(Boolean).join(" ") : shortPath(cwd)}
-          onClose={onClose}
-          actions={
-            headerItems.length > 0 || headerMore.length > 0 ? (
-              <HeaderActions items={headerItems} menu={headerMore} label={t("session-filespanel.more")} />
-            ) : undefined
-          }
-        />
+        {!embedded && (
+          <PanelHeader
+            icon="git"
+            title="Git"
+            subtitle={status?.is_repo ? [status.branch || t("session-gitpanel.detached_head"), syncBadge(status)].filter(Boolean).join(" ") : shortPath(activeCwd)}
+            onClose={onClose}
+            actions={
+              headerItems.length > 0 || headerMore.length > 0 ? (
+                <HeaderActions items={headerItems} menu={headerMore} label={t("session-filespanel.more")} />
+              ) : undefined
+            }
+          />
+        )}
+        {(subRepos.length > 0 || embedded) && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-bg px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
+              {subRepos.length > 0 ? (
+                subRepos.map((repo) => {
+                  const active = repo.path === activeCwd;
+                  const count = repoCounts?.[repo.path] ?? (active && status?.is_repo ? status.files.length : 0);
+                  return (
+                    <button
+                      key={repo.path}
+                      type="button"
+                      onClick={() => pickRepo(repo.path)}
+                      className={cx(
+                        "flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors",
+                        active ? "bg-accent text-white" : "bg-field text-ink-2 hover:bg-hover hover:text-ink",
+                      )}
+                    >
+                      <span>{repo.name}</span>
+                      {count > 0 && (
+                        <span className={cx("rounded-full px-1 text-[10.5px] font-semibold tabular-nums", active ? "bg-white/25 text-white" : "bg-accent/15 text-accent")}>
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              ) : (
+                <span className="truncate font-mono text-[11.5px] text-ink-3">{shortPath(activeCwd)}</span>
+              )}
+            </div>
+            {embedded && (
+              <IconButton icon="retry" label={t("session-gitpanel.reload")} onClick={reload} disabled={loading && Boolean(status)} />
+            )}
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {status?.is_repo ? (
             <div className="px-3 pt-3 pb-6 sm:px-4" style={{ animation: "fade-in 160ms ease-out both" }}>
@@ -303,7 +406,25 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
               <Changes
                 s={status}
                 writer={writable ? writer : undefined}
-                onOpen={(f) => push({ kind: "diff", file: f, staged: isStaged(f) && !hasUnstaged(f) })}
+                activeKey={activePreviewKey}
+                keyPrefix={`diff:${activeCwd}:`}
+                onOpen={(f) => {
+                  const staged = isStaged(f) && !hasUnstaged(f);
+                  if (onPreviewDiff) {
+                    onPreviewDiff({
+                      kind: "diff",
+                      key: `diff:${activeCwd}:${f.path}`,
+                      mid,
+                      sid,
+                      root: status.root ?? activeCwd,
+                      cwd: activeCwd,
+                      file: f,
+                      staged,
+                    });
+                  } else {
+                    push({ kind: "diff", file: f, staged });
+                  }
+                }}
                 onReview={reviews && reviewVis === "pinned" ? openReview : undefined}
               />
               {writable && status.files.length > 0 && <CommitBox s={status} writer={writer} />}
@@ -339,7 +460,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
               <Button icon="retry" onClick={reload}>{t("session-gitpanel.retry")}</Button>
             } />
           ) : status && !status.is_repo ? (
-            <Empty icon="git" title={t("session-gitpanel.not_repo")} detail={shortPath(cwd)} />
+            <Empty icon="git" title={t("session-gitpanel.not_repo")} detail={shortPath(activeCwd)} />
           ) : loading ? (
             <div className="flex h-40 items-center justify-center">
               <Loading label={t("session-gitpanel.reading")} />
@@ -348,9 +469,9 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
         </div>
       </div>
       {top?.kind === "diff" && (
-        <DiffView key={`${top.file.path}:${top.at?.line ?? ""}`} mid={mid} sid={sid} root={status?.root ?? cwd} base={base} cwd={cwd} file={top.file} staged={top.staged} at={top.at} refreshed={live} showScopeToggle={diffScopeVis !== "hidden"} onStaged={(staged) => setViews((vs) => [...vs.slice(0, -1), { ...top, staged, at: undefined }])} onBack={back} onClose={onClose} />
+        <DiffView key={`${top.file.path}:${top.at?.line ?? ""}`} mid={mid} sid={sid} root={status?.root ?? activeCwd} base={base} cwd={activeCwd} file={top.file} staged={top.staged} at={top.at} refreshed={live} showScopeToggle={diffScopeVis !== "hidden"} onStaged={(staged) => setViews((vs) => [...vs.slice(0, -1), { ...top, staged, at: undefined }])} onBack={back} onClose={onClose} />
       )}
-      {top?.kind === "branches" && status && <BranchesView base={base} cwd={cwd} s={status} writer={writer} onBack={back} onClose={onClose} />}
+      {top?.kind === "branches" && status && <BranchesView base={base} cwd={activeCwd} s={status} writer={writer} onBack={back} onClose={onClose} />}
       {top?.kind === "stashes" && status && <StashesView s={status} writer={writer} onBack={back} onClose={onClose} />}
       {top?.kind === "pr" && status && <PRView s={status} pr={pr} mid={mid} sid={sid} onBack={back} onClose={onClose} />}
       {top?.kind === "prCreate" && status && <PRCreateView s={status} pr={pr} onBack={back} onClose={onClose} onDone={() => setViews((vs) => [...vs.slice(0, -1), { kind: "pr" }])} />}
@@ -360,16 +481,33 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
         <CommitView
           key={top.commit.hash}
           base={base}
-          cwd={cwd}
+          cwd={activeCwd}
           commit={top.commit}
           at={top.at}
-          onOpen={(next) =>
-            setViews((vs) => [
-              ...vs.slice(0, -1),
-              { ...top, commit: next.kind === "commitFile" ? next.commit : top.commit, at: undefined },
-              next,
-            ])
-          }
+          activeKey={activePreviewKey}
+          onOpen={(next) => {
+            if (onPreviewDiff && next.kind === "commitFile") {
+              onPreviewDiff({
+                kind: "commitFile",
+                key: `commit:${activeCwd}:${next.commit.hash}:${next.file.path}`,
+                mid,
+                sid,
+                root: status?.root ?? activeCwd,
+                cwd: activeCwd,
+                commit: next.commit,
+                file: next.file,
+                diff: next.diff,
+                truncated: next.truncated,
+                at: next.at,
+              });
+            } else {
+              setViews((vs) => [
+                ...vs.slice(0, -1),
+                { ...top, commit: next.kind === "commitFile" ? next.commit : top.commit, at: undefined },
+                next,
+              ]);
+            }
+          }}
           onBack={back}
           onClose={onClose}
         />
@@ -381,9 +519,9 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
             <IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => copyText(top.diff)} />
           } />
           {compareKind(top.file.path) ? (
-            <CompareView mid={mid} cwd={cwd} root={status?.root ?? cwd} path={top.file.path} before={`${top.commit.hash}^`} after={top.commit.hash} />
+            <CompareView mid={mid} cwd={activeCwd} root={status?.root ?? activeCwd} path={top.file.path} before={`${top.commit.hash}^`} after={top.commit.hash} />
           ) : (
-            <DiffLines diff={top.diff} truncated={top.truncated} comment={{ mid, sid, cwd, path: top.file.path, diff: { kind: "commit", sha: top.commit.hash }, at: top.at && { line: top.at.line, to: top.at.to, old: top.at.old } }} />
+            <DiffLines diff={top.diff} truncated={top.truncated} comment={{ mid, sid, cwd: activeCwd, path: top.file.path, diff: { kind: "commit", sha: top.commit.hash }, at: top.at && { line: top.at.line, to: top.at.to, old: top.at.old } }} />
           )}
         </>
       )}
@@ -456,7 +594,21 @@ function Summary({ s, writer, puller, onBranches, onStashes }: { s: GitStatus; w
   );
 }
 
-function Changes({ s, writer, onOpen, onReview }: { s: GitStatus; writer?: GitWriter; onOpen: (f: GitFile) => void; onReview?: () => void }) {
+function Changes({
+  s,
+  writer,
+  activeKey,
+  keyPrefix,
+  onOpen,
+  onReview,
+}: {
+  s: GitStatus;
+  writer?: GitWriter;
+  activeKey?: string | null;
+  keyPrefix?: string;
+  onOpen: (f: GitFile) => void;
+  onReview?: () => void;
+}) {
   const totals = diffTotals(s.files);
   return (
     <Section
@@ -485,19 +637,28 @@ function Changes({ s, writer, onOpen, onReview }: { s: GitStatus; writer?: GitWr
           {t("session-gitpanel.clean")}
         </div>
       ) : (
-        s.files.map((f) => <FileRow key={f.path} f={f} stage check={writer && <StageBox f={f} writer={writer} />} onOpen={() => onOpen(f)} />)
+        s.files.map((f) => (
+          <FileRow
+            key={f.path}
+            f={f}
+            stage
+            active={Boolean(activeKey && keyPrefix && activeKey === `${keyPrefix}${f.path}`)}
+            check={writer && <StageBox f={f} writer={writer} />}
+            onOpen={() => onOpen(f)}
+          />
+        ))
       )}
     </Section>
   );
 }
 
 /** A changed file: its letter, name, where it is (and staged / partly staged), +/− lines. */
-function FileRow({ f, stage, check, onOpen }: { f: GitFile; stage?: boolean; check?: React.ReactNode; onOpen: () => void }) {
+function FileRow({ f, stage, active, check, onOpen }: { f: GitFile; stage?: boolean; active?: boolean; check?: React.ReactNode; onOpen: () => void }) {
   const folder = dirName(f.path);
   const staged = stage && isStaged(f);
   const row = (
     // ui-placement-ok: opens diff for a changed file row
-    <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-3 py-2 text-left transition-colors hover:bg-hover", check ? "pr-4 pl-2" : "px-4")} title={f.path}>
+    <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-3 py-2 text-left transition-colors hover:bg-hover", check ? "pr-4 pl-2" : "px-4", active && "bg-accent/12 shadow-[inset_2px_0_0_var(--accent)]")} title={f.path}>
       <GitBadge letter={gitLetter(f)} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-meta font-medium text-ink">{fileName(f.path)}</span>
@@ -553,6 +714,66 @@ function CommitRow({ c, onOpen }: { c: GitCommit; onOpen: () => void }) {
   );
 }
 
+export function GitDiffPreview({ req, onClose }: { req: GitDiffPreviewRequest; onClose: () => void }) {
+  const [staged, setStaged] = useState(req.kind === "diff" ? req.staged : false);
+  const [live, setLive] = useState(0);
+  useEffect(() => {
+    if (req.kind === "diff") setStaged(req.staged);
+  }, [req]);
+  useFsLive(req.mid, req.cwd, [], true, (c) => c.git && setLive((n) => n + 1));
+  const base = `/machines/${enc(req.mid)}/git`;
+
+  if (req.kind === "commitFile") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PanelHeader
+          icon="git"
+          title={fileName(req.file.path)}
+          subtitle={`${req.commit.short} · ${dirName(req.file.path) || t("session-gitpanel.repo_root")}`}
+          onClose={onClose}
+          actions={<IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => copyText(req.diff)} />}
+        />
+        {compareKind(req.file.path) ? (
+          <CompareView mid={req.mid} cwd={req.cwd} root={req.root} path={req.file.path} before={`${req.commit.hash}^`} after={req.commit.hash} />
+        ) : (
+          <DiffLines
+            diff={req.diff}
+            truncated={req.truncated}
+            comment={{
+              mid: req.mid,
+              sid: req.sid,
+              cwd: req.cwd,
+              path: req.file.path,
+              diff: { kind: "commit", sha: req.commit.hash },
+              at: req.at && { line: req.at.line, to: req.at.to, old: req.at.old },
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <DiffView
+        key={`${req.cwd}:${req.file.path}:${req.at?.line ?? ""}`}
+        mid={req.mid}
+        sid={req.sid}
+        root={req.root}
+        base={base}
+        cwd={req.cwd}
+        file={req.file}
+        staged={staged}
+        at={req.at}
+        refreshed={live}
+        showScopeToggle
+        onStaged={setStaged}
+        onClose={onClose}
+      />
+    </div>
+  );
+}
+
 function DiffView({
   mid,
   sid,
@@ -580,7 +801,7 @@ function DiffView({
   refreshed: number;
   showScopeToggle: boolean;
   onStaged: (staged: boolean) => void;
-  onBack: () => void;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const [diff, setDiff] = useState<GitDiff | null>(null);
@@ -621,16 +842,29 @@ function DiffView({
   const both = isStaged(file) && hasUnstaged(file);
   return (
     <>
-      <BackHeader
-        title={fileName(file.path)}
-        subtitle={dirName(file.path) || t("session-gitpanel.repo_root")}
-        onBack={onBack}
-        onClose={onClose}
-        actions={
-          // ui-placement-ok: copies unified diff patch text
-          <IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => diff && copyText(diff.diff)} disabled={!diff} />
-        }
-      />
+      {onBack ? (
+        <BackHeader
+          title={fileName(file.path)}
+          subtitle={dirName(file.path) || t("session-gitpanel.repo_root")}
+          onBack={onBack}
+          onClose={onClose}
+          actions={
+            // ui-placement-ok: copies unified diff patch text
+            <IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => diff && copyText(diff.diff)} disabled={!diff} />
+          }
+        />
+      ) : (
+        <PanelHeader
+          icon="git"
+          title={fileName(file.path)}
+          subtitle={dirName(file.path) || t("session-gitpanel.repo_root")}
+          onClose={onClose}
+          actions={
+            // ui-placement-ok: copies unified diff patch text
+            <IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => diff && copyText(diff.diff)} disabled={!diff} />
+          }
+        />
+      )}
       {both && showScopeToggle && (
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2" data-ui-placement={WORKSPACE_DIFF_SCOPE}>
           <Segmented<"0" | "1"> label={t("session-gitpanel.which_changes")} value={staged ? "1" : "0"} onChange={(v) => onStaged(v === "1")} options={[["0", t("session-gitpanel.unstaged")], ["1", t("session-gitpanel.staged")]]} />
@@ -655,7 +889,7 @@ function DiffView({
   );
 }
 
-function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: string; cwd: string; commit: GitCommit; at?: GitSpot; onOpen: (v: View) => void; onBack: () => void; onClose: () => void }) {
+function CommitView({ base, cwd, commit, at, activeKey, onOpen, onBack, onClose }: { base: string; cwd: string; commit: GitCommit; at?: GitSpot; activeKey?: string | null; onOpen: (v: View) => void; onBack: () => void; onClose: () => void }) {
   const [show, setShow] = useState<GitShow | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -720,7 +954,8 @@ function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: 
           <Section title={t("session-gitpanel.file_count", { count: show.files.length })}>
             {show.files.map((f) => {
               const d = chunks[f.path];
-              return <FileRow key={f.path} f={f} onOpen={() => onOpen({ kind: "commitFile", commit: info, file: f, diff: d ?? "", truncated: show.truncated && d === undefined })} />;
+              const isAct = Boolean(activeKey && activeKey === `commit:${cwd}:${commit.hash}:${f.path}`);
+              return <FileRow key={f.path} f={f} active={isAct} onOpen={() => onOpen({ kind: "commitFile", commit: info, file: f, diff: d ?? "", truncated: show.truncated && d === undefined })} />;
             })}
           </Section>
         ) : error ? (

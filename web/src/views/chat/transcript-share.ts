@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { discardMemoryPage, feedCacheScope } from "../../lib/feed-cache";
 import type { Transcript } from "./useTranscript";
 
-type Entry = { owner: object; tr: Transcript };
+type Entry = { owner: object; tr: Transcript; primary: boolean };
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 const keyOf = (mid: string, sid: string) => `${mid}/${sid}`;
@@ -14,10 +14,12 @@ export function applyConversationClear(mid: string, sid: string, history: string
   entries.get(keyOf(mid, sid))?.tr.applyClear?.(history, floor);
 }
 
-export function publishTranscript(owner: object, mid: string, sid: string, tr: Transcript) {
+export function publishTranscript(owner: object, mid: string, sid: string, tr: Transcript, primary = true) {
   const key = keyOf(mid, sid);
-  if (entries.get(key)?.tr === tr) return;
-  entries.set(key, { owner, tr });
+  const existing = entries.get(key);
+  if (!primary && existing && existing.primary && existing.owner !== owner) return;
+  if (existing?.owner === owner && existing.tr === tr && existing.primary === primary) return;
+  entries.set(key, { owner, tr, primary });
   for (const listener of listeners) listener();
 }
 

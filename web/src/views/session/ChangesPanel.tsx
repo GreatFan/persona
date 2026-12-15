@@ -110,7 +110,7 @@ function callIn(segment: Segment, call: string): boolean {
   return segment.steps.some((step) => step.kind === "tool" && (step.use.tool_use_id === call || step.use.id === call));
 }
 
-type ChangesPanelProps = { mid: string; sid: string; opened: Opened; onClose: () => void };
+type ChangesPanelProps = { mid: string; sid: string; opened: Opened; cwd?: string; singleFile?: boolean; onUpdate?: (next: Opened) => void; onClose: () => void };
 
 export function ChangesPanel(props: ChangesPanelProps) {
   const tr = useSharedTranscript(props.mid, props.sid);
@@ -120,9 +120,9 @@ export function ChangesPanel(props: ChangesPanelProps) {
   return <ChangesPanelView {...props} tr={tr} />;
 }
 
-function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps & { tr: Transcript }) {
+function ChangesPanelView({ mid, sid, opened, cwd: cwdProp, singleFile = false, onUpdate, onClose, tr }: ChangesPanelProps & { tr: Transcript }) {
   const session = useStore((state) => (state.sessions[mid] ?? []).find((row) => row.session_id === sid));
-  const cwd = session?.cwd;
+  const cwd = cwdProp ?? session?.cwd;
   const reviews = useStore((state) => hubHas(state.features, REVIEW_FEATURE));
   const all = useMemo(() => segments(tr.items), [tr.items]);
   const call = opened.at?.call;
@@ -183,7 +183,14 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
   }, [shown, edits, cwd]);
   const selectedPath = files.some((file) => file.path === opened.at?.path) ? opened.at!.path : files[0]?.path ?? opened.at?.path;
   const selectedFile = files.find((file) => file.path === selectedPath);
-  const selectedEdits = useMemo(() => edits.filter((edit) => edit.path === selectedPath), [edits, selectedPath]);
+  const selectedEdits = useMemo(() => {
+    const byPath = edits.filter((edit) => edit.path === selectedPath);
+    if (singleFile && call) {
+      const exact = byPath.filter((edit) => edit.call === call || edit.id === call);
+      if (exact.length) return exact;
+    }
+    return byPath;
+  }, [edits, selectedPath, singleFile, call]);
   const editSignature = edits.map((edit) => edit.id).join("|");
   const scopeKey = scope === "session" ? "session" : turnId ?? "exchange";
   const historyReady = !resolvingCall && (scope !== "session" || (!tr.hasMore && !tr.loadingEarlier));
@@ -214,8 +221,12 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
 
 
   useEffect(() => {
-    if (!opened.turn && turnId) openPanel({ ...opened, turn: turnId }, { replace: true });
-  }, [opened.turn, turnId]);
+    if (!opened.turn && turnId) {
+      const next: Opened = { ...opened, turn: turnId };
+      if (onUpdate) onUpdate(next);
+      else openPanel(next, { replace: true });
+    }
+  }, [opened.turn, turnId, onUpdate]);
 
   useEffect(() => {
     if (call && call !== previousCall.current) setScope("exchange");
@@ -225,8 +236,12 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
   // the panel carries the scope (Panel "changes" `scope`), so it comes back with it (lib/panel-memory.ts, #25359); the
   // same edit opened again from the chat keeps the scope shown
   useEffect(() => {
-    if ((opened.scope ?? "exchange") !== scope) openPanel({ ...opened, scope: scope === "session" ? "session" : undefined }, { replace: true });
-  }, [opened, scope]);
+    if ((opened.scope ?? "exchange") !== scope) {
+      const next: Opened = { ...opened, scope: scope === "session" ? "session" : undefined };
+      if (onUpdate) onUpdate(next);
+      else openPanel(next, { replace: true });
+    }
+  }, [opened, scope, onUpdate]);
 
   useEffect(() => {
     if ((scope === "session" || (resolvingCall && !candidates.length)) && tr.hasMore && !tr.loadingEarlier && !tr.error) void tr.loadEarlier();
@@ -369,7 +384,8 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
     );
   }
 
-  const tree = treeOf(files);
+  const tree = singleFile ? null : treeOf(files);
+  const singleTitle = selectedPath ? selectedPath.split(/[\\/]/).pop() || t("session-changes.title") : t("session-changes.title");
   const action = "touch-hit flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-label font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink";
   const browserVis = workspacePlacement.visibility[WORKSPACE_BROWSER];
   const reviewVis = workspacePlacement.visibility[WORKSPACE_REVIEW];
@@ -419,23 +435,43 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
   const headerMore: MenuItem[] = workspacePlacement.order
     .filter((id) => (id === WORKSPACE_BROWSER && browserVis === "more") || (id === WORKSPACE_REVIEW && reviewVis === "more"))
     .flatMap((id) => headerActionById[id]?.menu ?? []);
-  const showScope = diffScopeVis !== "hidden";
-  const showNewChanges = pending.count > 0 && changesVis !== "hidden";
+  const showScope = !singleFile && diffScopeVis !== "hidden";
+  const showNewChanges = !singleFile && pending.count > 0 && changesVis !== "hidden";
   const showDiffMode = roomy && diffViewVis !== "hidden";
+  const diffModeToggle = showDiffMode && (
+    <div role="group" aria-label={t("extensions-codeviews.unified")} data-ui-placement={WORKSPACE_DIFF_VIEW} className={cx("flex rounded-control bg-field p-0.5", !singleFile && !showNewChanges && "ml-auto")}>
+      {(["unified", "split"] as const).map((m) => (
+        // ui-placement-ok: projected core/files.diff-view mode option
+        <button
+          key={m}
+          type="button"
+          data-change-diff-mode={m}
+          aria-pressed={diffMode === m}
+          onClick={() => setDiffMode(m)}
+          className={cx("min-h-7 rounded-[6px] px-2 text-label whitespace-nowrap", diffMode === m ? "bg-surface text-ink shadow-btn" : "text-ink-3 hover:text-ink")}
+        >
+          {m === "unified" ? t("extensions-codeviews.unified") : t("extensions-codeviews.split")}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-changes-panel>
       <PanelHeader
         icon="fileDiff"
-        title={t("session-changes.title")}
-        subtitle={selectedFile?.shown}
+        title={singleFile ? singleTitle : t("session-changes.title")}
+        subtitle={selectedFile?.shown ?? selectedPath}
         onClose={onClose}
         actions={
-          headerItems.length > 0 || headerMore.length > 0 ? (
-            <HeaderActions items={headerItems} menu={headerMore} label={t("session-filespanel.more")} />
-          ) : undefined
+          <>
+            {singleFile && diffModeToggle}
+            {(headerItems.length > 0 || headerMore.length > 0) && (
+              <HeaderActions items={headerItems} menu={headerMore} label={t("session-filespanel.more")} />
+            )}
+          </>
         }
       />
-      {(showScope || showNewChanges || showDiffMode) && (
+      {!singleFile && (showScope || showNewChanges || showDiffMode) && (
         <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-line px-3 py-1">
           {showScope && (
             <div role="group" aria-label={t("session-changes.scope_label")} data-ui-placement={WORKSPACE_DIFF_SCOPE} className="flex rounded-control bg-field p-0.5">
@@ -453,23 +489,7 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
               {t("session-changes.new_changes", { count: pending.count })}
             </button>
           )}
-          {showDiffMode && (
-            <div role="group" aria-label={t("extensions-codeviews.unified")} data-ui-placement={WORKSPACE_DIFF_VIEW} className={cx("flex rounded-control bg-field p-0.5", !showNewChanges && "ml-auto")}>
-              {(["unified", "split"] as const).map((m) => (
-                // ui-placement-ok: projected core/files.diff-view mode option
-                <button
-                  key={m}
-                  type="button"
-                  data-change-diff-mode={m}
-                  aria-pressed={diffMode === m}
-                  onClick={() => setDiffMode(m)}
-                  className={cx("min-h-7 rounded-[6px] px-2 text-label whitespace-nowrap", diffMode === m ? "bg-surface text-ink shadow-btn" : "text-ink-3 hover:text-ink")}
-                >
-                  {m === "unified" ? t("extensions-codeviews.unified") : t("extensions-codeviews.split")}
-                </button>
-              ))}
-            </div>
-          )}
+          {diffModeToggle}
         </div>
       )}
       {scope === "session" && (tr.hasMore || tr.loadingEarlier) && (
@@ -485,26 +505,30 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
         </div>
       )}
       <div ref={columns} className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <nav
-          id={treeId}
-          aria-label={t("session-changes.files_label")}
-          className="scrollbar-thin max-h-40 min-h-0 shrink-0 overflow-auto border-b border-line px-1.5 py-1 lg:h-full lg:max-h-none lg:w-(--changes-tree-w) lg:border-b-0"
-          style={{ "--changes-tree-w": `${treePane.width}px` } as React.CSSProperties}
-        >
-          <FileTree root={tree} collapsed={collapsed} selected={selectedPath} select={selectFile} toggle={(path) => setCollapsed((old) => { const next = new Set(old); if (next.has(path)) next.delete(path); else next.add(path); return next; })} />
-        </nav>
-        <TreePaneSplitter
-          value={treePane.width}
-          min={treePane.min}
-          max={treePane.max}
-          onResize={treePane.setWidth}
-          onCommit={treePane.commitWidth}
-          onReset={treePane.resetWidth}
-          label={t("session-changes.resize_label")}
-          title={t("session-changes.resize_title")}
-          controls={treeId}
-          className="hidden lg:flex"
-        />
+        {tree && (
+          <>
+            <nav
+              id={treeId}
+              aria-label={t("session-changes.files_label")}
+              className="scrollbar-thin max-h-40 min-h-0 shrink-0 overflow-auto border-b border-line px-1.5 py-1 lg:h-full lg:max-h-none lg:w-(--changes-tree-w) lg:border-b-0"
+              style={{ "--changes-tree-w": `${treePane.width}px` } as React.CSSProperties}
+            >
+              <FileTree root={tree} collapsed={collapsed} selected={selectedPath} select={selectFile} toggle={(path) => setCollapsed((old) => { const next = new Set(old); if (next.has(path)) next.delete(path); else next.add(path); return next; })} />
+            </nav>
+            <TreePaneSplitter
+              value={treePane.width}
+              min={treePane.min}
+              max={treePane.max}
+              onResize={treePane.setWidth}
+              onCommit={treePane.commitWidth}
+              onReset={treePane.resetWidth}
+              label={t("session-changes.resize_label")}
+              title={t("session-changes.resize_title")}
+              controls={treeId}
+              className="hidden lg:flex"
+            />
+          </>
+        )}
         <div ref={diffBody} className="relative min-h-0 min-w-0 flex-1 overflow-auto p-2" data-change-diff>
           {foldLoading && <div className="flex items-center gap-2 p-2 text-label text-ink-3"><Spinner size={12} />{t("session-changes.loading_fold")}</div>}
           {foldError && (
