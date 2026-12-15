@@ -20,72 +20,6 @@ export interface HeaderProject {
   pinned: boolean;
 }
 
-const HEADER_PROJECT_ORDER_STORAGE_KEY = "persona.headerProjectsOrder";
-
-export function projectOrderKey(p: Pick<HeaderProject, "mid" | "cwd">): string {
-  return `${p.mid}\u0000${directoryKey(p.cwd)}`;
-}
-
-function readSavedHeaderProjectOrder(): string[] {
-  if (typeof localStorage === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(HEADER_PROJECT_ORDER_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeSavedHeaderProjectOrder(order: readonly string[]) {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(HEADER_PROJECT_ORDER_STORAGE_KEY, JSON.stringify(order));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
-}
-
-/** Applies persisted drag-and-drop order while keeping newly added projects in their default order at the end. */
-export function applyHeaderProjectOrder(
-  projects: readonly HeaderProject[],
-  savedOrder: readonly string[] = readSavedHeaderProjectOrder(),
-): HeaderProject[] {
-  if (projects.length <= 1 || savedOrder.length === 0) return [...projects];
-  const rank = new Map<string, number>();
-  savedOrder.forEach((k, idx) => {
-    if (!rank.has(k)) rank.set(k, idx);
-  });
-  return [...projects]
-    .map((proj, idx) => ({ proj, idx, order: rank.get(projectOrderKey(proj)) }))
-    .sort((a, b) => {
-      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-      if (a.order !== undefined) return -1;
-      if (b.order !== undefined) return 1;
-      return a.idx - b.idx;
-    })
-    .map((entry) => entry.proj);
-}
-
-export function reorderHeaderProjectsList(
-  projects: readonly HeaderProject[],
-  fromKey: string,
-  targetKey: string,
-  position: "before" | "after" = "before",
-): HeaderProject[] {
-  if (!fromKey || !targetKey || fromKey === targetKey) return [...projects];
-  const fromIdx = projects.findIndex((p) => projectOrderKey(p) === fromKey);
-  if (fromIdx < 0) return [...projects];
-  const next = [...projects];
-  const [moved] = next.splice(fromIdx, 1);
-  const targetIdx = next.findIndex((p) => projectOrderKey(p) === targetKey);
-  if (targetIdx < 0) return [...projects];
-  const insertAt = position === "after" ? targetIdx + 1 : targetIdx;
-  next.splice(insertAt, 0, moved);
-  return next;
-}
-
 function normalizeDir(p: string | undefined): string {
   if (!p) return "";
   const trimmed = p.trim();
@@ -175,17 +109,18 @@ export function hasActiveProjectLaunch(
 
 /**
  * Antigravity (agy) subagents spawned via invoke_subagent inherit the project cwd, have no `is_subagent`
- * or `folded_under` marker on runtime rows, carry no user-facing title (defaulting to the folder name),
- * and have no `started_by_persona` / `last_text` / `plan`. Filter them out of the project's top agent bar
+ * or `folded_under` marker on runtime rows, carry no user-facing title (empty or defaulting to the folder
+ * / space name), and have no `started_by_persona` / `plan` (even after finishing with a `last_text` reply
+ * such as "Survey completed and sent to the caller agent."). Filter them out of the project's top agent bar
  * whenever at least one top-level session exists (they remain visible in the bottom Subagent pill/tray).
  */
 function isUnlabeledAgySubagent(s: Session, projectCwd: string): boolean {
   if (s.agent !== "agy" || s.source_kind !== "runtime" || s.started_by_persona) return false;
-  if (s.last_text?.trim() || s.plan) return false;
+  if (s.plan) return false;
   const title = (s.title || "").trim();
   const folder = normalizeDir(projectCwd).split("/").filter(Boolean).pop() || "";
   const space = (s.space_name || "").trim();
-  return Boolean(title && (title === folder || (space && title === space)));
+  return !title || title === folder || Boolean(space && title === space);
 }
 
 export function isSessionRunning(s: Session): boolean {
@@ -320,6 +255,50 @@ export function projectSessions(
   });
 }
 
+export function sessionRecentActivityMs(s: Session): number {
+  const updated = Date.parse(s.updated_at || s.work?.turn_at || "") || 0;
+  const stateSince = Date.parse(s.state_since || "") || 0;
+  if (isSessionRunning(s)) return Math.max(updated, stateSince);
+  return updated || stateSince;
+}
+
+/** Latest agent activity timestamp (ms) for a project; active local launches rank first. */
+export function projectLastActivityMs(
+  allSessions: readonly Session[],
+  mid: string,
+  projectCwd: string,
+  launches?: Record<string, AgentLaunch>,
+): number {
+  if (launches && hasActiveProjectLaunch(launches, mid, projectCwd)) return Number.MAX_SAFE_INTEGER;
+  let latest = 0;
+  for (const s of allSessions) {
+    if (!isProjectSession(s, mid, projectCwd)) continue;
+    const ts = sessionRecentActivityMs(s);
+    if (ts > latest) latest = ts;
+  }
+  return latest;
+}
+
+/** Sorts header projects by most recent agent activity descending, keeping default order as tie-breaker. */
+export function sortProjectsByRecentActivity(
+  projects: readonly HeaderProject[],
+  allSessions: readonly Session[],
+  launches?: Record<string, AgentLaunch>,
+): HeaderProject[] {
+  if (projects.length <= 1) return [...projects];
+  return projects
+    .map((proj, idx) => ({
+      proj,
+      idx,
+      activeAt: projectLastActivityMs(allSessions, proj.mid, proj.cwd, launches),
+    }))
+    .sort((a, b) => {
+      if (a.activeAt !== b.activeAt) return b.activeAt - a.activeAt;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.proj);
+}
+
 export function isProjectRunning(
   allSessions: readonly Session[],
   mid: string,
@@ -342,23 +321,6 @@ export function getCachedHeaderProjects(): HeaderProject[] {
 
 function notifyProjects() {
   projectListeners.forEach((fn) => fn());
-}
-
-/** Reorders header projects via drag-and-drop and persists the order in localStorage. */
-export function reorderHeaderProjects(
-  fromKey: string,
-  targetKey: string,
-  position: "before" | "after" = "before",
-): HeaderProject[] {
-  const next = reorderHeaderProjectsList(cachedProjects, fromKey, targetKey, position);
-  const unchanged =
-    next.length === cachedProjects.length
-    && next.every((p, idx) => projectOrderKey(p) === projectOrderKey(cachedProjects[idx]));
-  if (unchanged) return cachedProjects;
-  cachedProjects = next;
-  writeSavedHeaderProjectOrder(next.map(projectOrderKey));
-  notifyProjects();
-  return cachedProjects;
 }
 
 export function findProjectForDirectory(
@@ -449,7 +411,7 @@ export function refreshHeaderProjects(force = false): Promise<void> {
   if (mgr) headers.set(MANAGER_HEADER, mgr);
   const p = api<BoardState>("/workspace-board", { headers })
     .then((board) => {
-      cachedProjects = applyHeaderProjectOrder(rootProjectsFromCards(board.cards ?? []));
+      cachedProjects = rootProjectsFromCards(board.cards ?? []);
       lastLoadedAt = Date.now();
       notifyProjects();
     })

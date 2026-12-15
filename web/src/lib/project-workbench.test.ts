@@ -2,15 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closePanel, getPanel, openPanel } from "./panel";
 import {
-  applyHeaderProjectOrder,
   mergeProjectSessions,
   projectActivityStatus,
-  projectOrderKey,
   projectSessions,
   refreshHeaderProjects,
-  reorderHeaderProjects,
-  reorderHeaderProjectsList,
   revealLaunchedAgentInSidePanel,
+  sortProjectsByRecentActivity,
   type HeaderProject,
 } from "./project-workbench";
 import type { AgentLaunch } from "./new-agent";
@@ -69,44 +66,74 @@ describe("project-workbench", () => {
     localStorage.clear();
   });
 
-  describe("header project drag-and-drop ordering", () => {
+  describe("header project ordering by recent agent activity", () => {
     const p1 = makeProject("c1", "/workspace/01-alpha", "01-alpha");
     const p2 = makeProject("c2", "/workspace/02-beta", "02-beta");
     const p3 = makeProject("c3", "/workspace/03-gamma", "03-gamma");
 
-    it("reorders before and after targets cleanly", () => {
-      const movedBefore = reorderHeaderProjectsList([p1, p2, p3], projectOrderKey(p3), projectOrderKey(p1), "before");
-      expect(movedBefore.map((p) => p.title)).toEqual(["03-gamma", "01-alpha", "02-beta"]);
-
-      const movedAfter = reorderHeaderProjectsList([p1, p2, p3], projectOrderKey(p1), projectOrderKey(p2), "after");
-      expect(movedAfter.map((p) => p.title)).toEqual(["02-beta", "01-alpha", "03-gamma"]);
-    });
-
-    it("applies saved order and appends newly discovered projects in default order", () => {
-      const saved = [projectOrderKey(p3), projectOrderKey(p1)];
-      const ordered = applyHeaderProjectOrder([p1, p2, p3], saved);
+    it("sorts projects by most recent agent updated_at descending and keeps inactive projects in default order", () => {
+      const sessions = [
+        makeSession({ session_id: "s-alpha", cwd: "/workspace/01-alpha", updated_at: "2026-12-15T09:00:00Z" }),
+        makeSession({ session_id: "s-gamma-old", cwd: "/workspace/03-gamma", updated_at: "2026-12-15T08:00:00Z" }),
+        makeSession({ session_id: "s-gamma-new", cwd: "/workspace/03-gamma", updated_at: "2026-12-15T11:30:00Z" }),
+      ];
+      const ordered = sortProjectsByRecentActivity([p1, p2, p3], sessions);
       expect(ordered.map((p) => p.title)).toEqual(["03-gamma", "01-alpha", "02-beta"]);
     });
 
-    it("persists dragged order across board refreshes", async () => {
-      apiMock.mockResolvedValue({
-        revision: 1,
-        columns: [],
-        cards: [
-          { id: "c1", machine_id: "mac-1", workspace_id: "w1", title: "01-alpha", cwd: "/workspace/01-alpha", source: "dir", column_id: "todo", pinned: false, archived: false },
-          { id: "c2", machine_id: "mac-1", workspace_id: "w2", title: "02-beta", cwd: "/workspace/02-beta", source: "dir", column_id: "todo", pinned: false, archived: false },
-          { id: "c3", machine_id: "mac-1", workspace_id: "w3", title: "03-gamma", cwd: "/workspace/03-gamma", source: "dir", column_id: "todo", pinned: false, archived: false },
-        ],
-      });
-      await refreshHeaderProjects(true);
-      const afterDrag = reorderHeaderProjects(projectOrderKey(p3), projectOrderKey(p1), "before");
-      expect(afterDrag.map((p) => p.title)).toEqual(["03-gamma", "01-alpha", "02-beta"]);
+    it("does not bump an idle project ahead of a more recently active project merely because state_since changed on read", () => {
+      const sessions = [
+        makeSession({
+          session_id: "s-alpha",
+          cwd: "/workspace/01-alpha",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-15T09:00:00Z",
+          state_since: "2026-12-15T12:00:00Z",
+        }),
+        makeSession({
+          session_id: "s-beta",
+          cwd: "/workspace/02-beta",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-15T11:00:00Z",
+          state_since: "2026-12-15T11:00:00Z",
+        }),
+      ];
+      const ordered = sortProjectsByRecentActivity([p1, p2, p3], sessions);
+      expect(ordered.map((p) => p.title)).toEqual(["02-beta", "01-alpha", "03-gamma"]);
+    });
 
-      // Re-fetching from board preserves the user's persisted order.
-      await refreshHeaderProjects(true);
-      const savedRaw = localStorage.getItem("persona.headerProjectsOrder");
-      expect(savedRaw).toBeTruthy();
-      expect(JSON.parse(savedRaw!)).toEqual([projectOrderKey(p3), projectOrderKey(p1), projectOrderKey(p2)]);
+    it("ranks a newly started running agent or active local launch at the front immediately", () => {
+      const sessions = [
+        makeSession({
+          session_id: "s-alpha",
+          cwd: "/workspace/01-alpha",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-15T11:00:00Z",
+        }),
+        makeSession({
+          session_id: "s-beta",
+          cwd: "/workspace/02-beta",
+          state: "working",
+          status: "working",
+          updated_at: "2026-12-15T10:00:00Z",
+          state_since: "2026-12-15T11:05:00Z",
+        }),
+      ];
+      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions).map((p) => p.title)).toEqual([
+        "02-beta",
+        "01-alpha",
+        "03-gamma",
+      ]);
+
+      const launching = { "local-gamma": makeLaunch({ id: "local-gamma", cwd: "/workspace/03-gamma", phase: "creating" }) };
+      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions, launching).map((p) => p.title)).toEqual([
+        "03-gamma",
+        "02-beta",
+        "01-alpha",
+      ]);
     });
   });
 
@@ -201,20 +228,30 @@ describe("project-workbench", () => {
       expect(projectActivityStatus([], "mac-1", "/workspace/01-alpha", { "local-1": launch })).toBe("running");
     });
 
-    it("keeps an explicitly picked newly created agy session even before it gets a title", () => {
-      const main = makeSession({ session_id: "main-1", title: "Existing Agent", agent: "agy", started_by_persona: true });
-      const fresh = makeSession({
-        session_id: "fresh-agy",
-        title: "01-alpha",
+    it("filters completed agy runtime subagents even when they have last_text, while keeping titled runtime sessions and explicitly picked sessions", () => {
+      const main = makeSession({ session_id: "main-1", title: "Fix DirectJS Regressions", agent: "agy", started_by_persona: true });
+      const titledExternal = makeSession({
+        session_id: "ext-1",
+        title: "Handoff Document Review",
         agent: "agy",
         source_kind: "runtime",
         started_by_persona: false,
+        last_text: "Ready for review",
       });
-      const filteredWithoutKeep = projectSessions([main, fresh], "mac-1", "/workspace/01-alpha");
-      expect(filteredWithoutKeep.map((s) => s.session_id)).toEqual(["main-1"]);
+      const completedSubagent = makeSession({
+        session_id: "sub-1",
+        title: "01-alpha",
+        space_name: "01-alpha",
+        agent: "agy",
+        source_kind: "runtime",
+        started_by_persona: false,
+        last_text: "Survey completed and sent to the caller agent.",
+      });
+      const filteredWithoutKeep = projectSessions([main, titledExternal, completedSubagent], "mac-1", "/workspace/01-alpha");
+      expect(filteredWithoutKeep.map((s) => s.session_id).sort()).toEqual(["ext-1", "main-1"]);
 
-      const keptWithPick = projectSessions([main, fresh], "mac-1", "/workspace/01-alpha", "fresh-agy");
-      expect(keptWithPick.map((s) => s.session_id)).toContain("fresh-agy");
+      const keptWithPick = projectSessions([main, titledExternal, completedSubagent], "mac-1", "/workspace/01-alpha", "sub-1");
+      expect(keptWithPick.map((s) => s.session_id)).toContain("sub-1");
     });
   });
 

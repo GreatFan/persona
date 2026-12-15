@@ -55,63 +55,35 @@ describe("MainHeaderProjects", () => {
     localStorage.clear();
   });
 
-  it("supports drag-and-drop reordering of project pills", () => {
+  it("orders project pills by most recent agent activity without manual dragging", () => {
+    mockListed = [
+      {
+        machine_id: "mac-1",
+        session_id: "s-alpha",
+        cwd: "/workspace/01-alpha",
+        title: "Alpha Agent",
+        status: "idle",
+        state: "idle",
+        updated_at: "2026-12-15T09:00:00Z",
+      } as Session,
+      {
+        machine_id: "mac-1",
+        session_id: "s-gamma",
+        cwd: "/workspace/03-gamma",
+        title: "Gamma Agent",
+        status: "idle",
+        state: "idle",
+        updated_at: "2026-12-15T11:30:00Z",
+      } as Session,
+    ];
+
     act(() => {
       root.render(<MainHeaderProjects />);
     });
 
-    const getOrder = () =>
-      [...host.querySelectorAll<HTMLButtonElement>("[data-header-project]")].map((el) => el.dataset.headerProject);
-    expect(getOrder()).toEqual(["01-alpha", "02-beta", "03-gamma"]);
-
-    const first = host.querySelector<HTMLButtonElement>('[data-header-project="01-alpha"]')!;
-    const third = host.querySelector<HTMLButtonElement>('[data-header-project="03-gamma"]')!;
-    expect(first.draggable).toBe(true);
-    expect(third.draggable).toBe(true);
-
-    vi.spyOn(first, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      right: 100,
-      top: 0,
-      bottom: 28,
-      width: 100,
-      height: 28,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-
-    const store: Record<string, string> = {};
-    const dt = {
-      effectAllowed: "",
-      dropEffect: "",
-      setData: (type: string, val: string) => {
-        store[type] = val;
-      },
-      getData: (type: string) => store[type] ?? "",
-    };
-
-    act(() => {
-      const startEvt = new Event("dragstart", { bubbles: true, cancelable: true });
-      Object.defineProperty(startEvt, "dataTransfer", { value: dt });
-      third.dispatchEvent(startEvt);
-    });
-
-    act(() => {
-      const overEvt = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientX: 10 });
-      Object.defineProperty(overEvt, "dataTransfer", { value: dt });
-      first.dispatchEvent(overEvt);
-    });
-
-    expect(first.dataset.dropSide).toBe("before");
-
-    act(() => {
-      const dropEvt = new MouseEvent("drop", { bubbles: true, cancelable: true, clientX: 10 });
-      Object.defineProperty(dropEvt, "dataTransfer", { value: dt });
-      first.dispatchEvent(dropEvt);
-    });
-
-    expect(getOrder()).toEqual(["03-gamma", "01-alpha", "02-beta"]);
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-header-project]")];
+    expect(buttons.map((el) => el.dataset.headerProject)).toEqual(["03-gamma", "01-alpha", "02-beta"]);
+    expect(buttons.every((el) => !el.draggable)).toBe(true);
   });
 
   it("shows spinner on previous project when its agent restarts after switching away despite stale store.sessions", () => {
