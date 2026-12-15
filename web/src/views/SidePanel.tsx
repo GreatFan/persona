@@ -975,6 +975,7 @@ function body(p: Panel, onClose: () => void) {
           title={p.title}
           initialTab={p.tab}
           initialSid={p.sid}
+          agentSeq={p.agentSeq}
           previews={p.previews}
           activePreviewKey={p.activePreviewKey}
           previewSeq={p.previewSeq}

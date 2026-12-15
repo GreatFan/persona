@@ -211,7 +211,7 @@ export type Panel =
    *  works smoothly without pinning first or extra network calls. Session-scoped: closes on conversation switch. */
   | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string }
   /** A project workbench opened from the Main Chat header pills: Agent / Files / Git tabs on the right + multi-file preview tabs + center Main Chat overlay. */
-  | { kind: "project"; mid: string; cwd: string; title: string; tab?: "agent" | "files" | "git" | "preview"; sid?: string; previews?: ProjectPreviewEntry[]; activePreviewKey?: string; previewSeq?: number };
+  | { kind: "project"; mid: string; cwd: string; title: string; tab?: "agent" | "files" | "git" | "preview"; sid?: string; agentSeq?: number; previews?: ProjectPreviewEntry[]; activePreviewKey?: string; previewSeq?: number };
 
 export type ProjectPreview =
   | Extract<Panel, { kind: "file" }>

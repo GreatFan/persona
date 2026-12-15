@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { fileName } from "../../lib/files";
 import { sessionTitle, stateOf } from "../../lib/format";
-import { openNewAgent } from "../../lib/new-agent";
+import { deliverLaunch, openNewAgent } from "../../lib/new-agent";
 import {
   activateProjectPreview,
   closeProjectPreview,
@@ -14,7 +14,15 @@ import {
   type ProjectPreviewEntry,
   type ReviewSpot,
 } from "../../lib/panel";
-import { isSessionRunning, projectSessions, useAllProjectSessions, useProjectGitCounts } from "../../lib/project-workbench";
+import {
+  hasActiveProjectLaunch,
+  isSessionRunning,
+  projectLaunches,
+  projectSessions,
+  useAllProjectSessions,
+  useProjectGitCounts,
+} from "../../lib/project-workbench";
+import { useStore } from "../../lib/store";
 import { Button, cx, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
@@ -243,6 +251,7 @@ export function ProjectPanel({
   title: _title,
   initialTab = "agent",
   initialSid,
+  agentSeq = 0,
   previews = [],
   activePreviewKey,
   previewSeq = 0,
@@ -253,6 +262,7 @@ export function ProjectPanel({
   title: string;
   initialTab?: ProjectTab;
   initialSid?: string;
+  agentSeq?: number;
   /** Open preview tabs triggered from Main Chat message links. */
   previews?: ProjectPreviewEntry[];
   activePreviewKey?: string;
@@ -260,8 +270,14 @@ export function ProjectPanel({
   onClose: () => void;
 }) {
   const sessions = useAllProjectSessions();
-  const agents = useMemo(() => projectSessions(sessions, mid, cwd), [sessions, mid, cwd]);
-  const running = useMemo(() => agents.some(isSessionRunning), [agents]);
+  const launches = useStore((s) => s.launches);
+  const [pickedSid, setPickedSid] = useState<string | undefined>(initialSid);
+  const agents = useMemo(() => projectSessions(sessions, mid, cwd, pickedSid), [sessions, mid, cwd, pickedSid]);
+  const pendingLaunches = useMemo(() => projectLaunches(launches, mid, cwd), [launches, mid, cwd]);
+  const running = useMemo(
+    () => agents.some(isSessionRunning) || hasActiveProjectLaunch(launches, mid, cwd),
+    [agents, launches, mid, cwd],
+  );
 
   const [tab, setTab] = useState<ProjectTab>(
     initialTab === "preview" && previews.length > 0 ? "preview" : initialTab === "preview" ? "agent" : initialTab,
@@ -271,7 +287,17 @@ export function ProjectPanel({
     files: initialTab === "files",
     git: initialTab === "git",
   }));
-  const [pickedSid, setPickedSid] = useState<string | undefined>(initialSid);
+
+  // Sync external agent selection (e.g., when a new Agent is created in this project while the panel is already mounted).
+  const lastAgentSeq = useRef(agentSeq);
+  useEffect(() => {
+    if (agentSeq !== lastAgentSeq.current) {
+      lastAgentSeq.current = agentSeq;
+      if (initialSid) setPickedSid(initialSid);
+      prevBaseTab.current = "agent";
+      setTab("agent");
+    }
+  }, [agentSeq, initialSid]);
 
   // Center Main Chat overlay supports multiple open files/diffs/docs with a `...` overflow menu.
   const [overlayTabs, setOverlayTabs] = useState<CenterOverlayItem[]>([]);
@@ -284,15 +310,25 @@ export function ProjectPanel({
 
   const { repoCounts, totalChanges, reportRepoCount } = useProjectGitCounts(mid, cwd);
 
+  const activeLaunch = useMemo(() => {
+    if (pickedSid) {
+      const found = pendingLaunches.find((l) => l.id === pickedSid);
+      if (found) return found;
+    }
+    return agents.length === 0 ? pendingLaunches[0] : undefined;
+  }, [pendingLaunches, pickedSid, agents.length]);
+
   const activeAgent = useMemo(() => {
+    if (activeLaunch) return undefined;
     if (pickedSid) {
       const found = agents.find((a) => a.session_id === pickedSid);
       if (found) return found;
     }
     return agents[0];
-  }, [agents, pickedSid]);
+  }, [agents, pickedSid, activeLaunch]);
 
   const activeSid = activeAgent?.session_id ?? "";
+  const activeBarKey = activeLaunch?.id ?? activeSid;
 
   const activePreview = useMemo(
     () => (activePreviewKey ? previews.find((e) => e.key === activePreviewKey) : undefined) ?? previews[previews.length - 1],
@@ -577,11 +613,36 @@ export function ProjectPanel({
 
       {/* Agent Tab */}
       <div className={cx("flex min-h-0 flex-1 flex-col", tab !== "agent" && "hidden")}>
-        {agents.length > 0 ? (
+        {agents.length > 0 || pendingLaunches.length > 0 ? (
           <>
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line bg-bg px-3 py-2 scrollbar-none">
+              {pendingLaunches.map((l) => {
+                const active = l.id === activeBarKey;
+                const failed = l.phase === "failed";
+                const label = (l.nameHint || l.text.split("\n")[0] || l.displayLauncher || l.launcher || "启动中…").trim();
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    data-project-launch={l.id}
+                    title={label}
+                    onClick={() => setPickedSid(l.id)}
+                    className={cx(
+                      "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
+                      active ? "bg-accent text-white" : "bg-field text-ink-2 hover:bg-hover hover:text-ink",
+                    )}
+                  >
+                    {failed ? (
+                      <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", active ? "bg-white" : "bg-red")} />
+                    ) : (
+                      <InlineSpinner className={active ? "text-white" : "text-accent"} />
+                    )}
+                    <span className="max-w-44 truncate">{label}</span>
+                  </button>
+                );
+              })}
               {agents.map((a) => {
-                const active = a.session_id === activeSid;
+                const active = a.session_id === activeBarKey;
                 const working = isSessionRunning(a);
                 const name = sessionTitle(a);
                 return (
@@ -606,13 +667,35 @@ export function ProjectPanel({
               })}
               <button
                 type="button"
-                onClick={() => openNewAgent({ machineId: mid, cwd })}
+                onClick={() => openNewAgent({ machineId: mid, cwd, stayInMain: true })}
                 className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:border-ink-3 hover:text-ink"
               >
                 + 新建
               </button>
             </div>
-            {activeAgent && (
+            {activeLaunch ? (
+              <div data-project-launch-view className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-6 pb-8">
+                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5">
+                  {activeLaunch.text && (
+                    <div className="flex justify-end pl-[12%]">
+                      <div className="max-w-full rounded-[14px] bg-user-bubble px-3.5 py-2 text-[14px] leading-[1.55] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+                        {activeLaunch.text}
+                      </div>
+                    </div>
+                  )}
+                  {activeLaunch.phase === "failed" ? (
+                    <div role="alert" className="flex flex-col items-start gap-3">
+                      <p className="text-[13px] text-red">{activeLaunch.error || "启动 Agent 失败"}</p>
+                      <Button icon="retry" onClick={() => void deliverLaunch(activeLaunch.id)}>
+                        重试
+                      </Button>
+                    </div>
+                  ) : (
+                    <Loading label="正在启动 Agent…" />
+                  )}
+                </div>
+              </div>
+            ) : activeAgent && (
               <div className="flex min-h-0 flex-1 flex-col">
                 <ChatView key={`${mid}/${activeAgent.session_id}`} mid={mid} sid={activeAgent.session_id} embedded />
               </div>
@@ -621,7 +704,7 @@ export function ProjectPanel({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="text-[13px] text-ink-2">当前项目还没有运行中的 Agent</p>
-            <Button tone="primary" icon="plus" onClick={() => openNewAgent({ machineId: mid, cwd })}>
+            <Button tone="primary" icon="plus" onClick={() => openNewAgent({ machineId: mid, cwd, stayInMain: true })}>
               新建 Agent
             </Button>
           </div>

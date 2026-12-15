@@ -16,6 +16,8 @@ import type { ContextRef } from "../lib/links";
 import { ForwardBar } from "./chat/ForwardBar";
 import { lazyPage } from "../lib/lazy-page";
 import { browserStartKeys, launchAgent, presetPrompt, type NewAgentPreset } from "../lib/new-agent";
+import { getPanel } from "../lib/panel";
+import { revealLaunchedAgentInSidePanel } from "../lib/project-workbench";
 import {
   firstStartBlocker, isResolvingTildeFolder, recentDirFolder, recentSessionFolder, validAbsoluteFolder,
   type AdvancedBlockerField,
@@ -1296,18 +1298,31 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       // The launch owns its previews; removing or unmounting the editable draft cannot revoke them.
       const sent = snapshot.attachments.map((a) => ({ ...a, url: a.url ? URL.createObjectURL(a.file) : undefined }));
       rememberSetup({ ...setup, at: setupTime() });
-      const id = launchAgent({
-        machineId: mid,
-        cwd: dir,
-        workspaceId: desktopStart ? undefined : workspaceId,
-        desktopProjectId: projectForDirectory(dir),
-        ...target,
-        ...newAgentSlots.patch,
-        ...launchDisplay,
-        text: snapshot.text,
-        attachments: sent,
-        todoId: continuationTodo?.id,
-      });
+      const stayInMain = Boolean(
+        preset?.stayInMain
+        || getPanel()?.kind === "project"
+        || (typeof document !== "undefined" && Boolean(
+          document.querySelector(
+            "[data-header-projects], a[data-main-chat-row][aria-current='page'], a[data-compact-main-chat][aria-current='page']",
+          ),
+        )),
+      );
+      const id = launchAgent(
+        {
+          machineId: mid,
+          cwd: dir,
+          workspaceId: desktopStart ? undefined : workspaceId,
+          desktopProjectId: projectForDirectory(dir),
+          ...target,
+          ...newAgentSlots.patch,
+          ...launchDisplay,
+          text: snapshot.text,
+          attachments: sent,
+          todoId: continuationTodo?.id,
+        },
+        stayInMain ? { open: false } : undefined,
+      );
+      if (stayInMain) revealLaunchedAgentInSidePanel(id, mid, dir);
       if (onStarted) whenStarted(id, onStarted);
       const ids = new Set(snapshot.attachments.map((a) => a.id));
       releaseAttachments(attachmentsRef.current.filter((a) => ids.has(a.id)));

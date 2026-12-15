@@ -183,6 +183,8 @@ export interface NewAgentPreset {
    *  "New agent…", #5933: it files the item and remembers the Agent; lib/new-agent-started.ts). Never for a cancelled
    *  sheet or a launch dropped before that. */
   onStarted?: (session: Session) => void;
+  /** Stay on Main Chat instead of navigating to the standalone agent page, showing the new agent in the right side panel. */
+  stayInMain?: boolean;
 }
 
 const openers = new Set<(preset: NewAgentPreset) => void>();
