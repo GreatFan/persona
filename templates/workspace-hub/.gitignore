@@ -1,0 +1,8 @@
+repos/
+repositories.json
+projects.json
+.workspace.lock
+.validation/
+.DS_Store
+**/__pycache__/
+*.log
