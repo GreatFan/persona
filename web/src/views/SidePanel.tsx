@@ -392,7 +392,10 @@ export function SidePanelView({
       aria-label={panelLabel(panel)}
       inert={leaving || undefined}
       tabIndex={-1}
-      onKeyDown={onKeyDown ?? ((e) => dismissOnEscape(e, e.currentTarget, expanded && onToggleExpanded ? onToggleExpanded : onClose))}
+      onKeyDown={onKeyDown ?? ((e) => {
+        if (panel.kind === "project" && !expanded && !mediaMatches(NARROW)) return;
+        dismissOnEscape(e, e.currentTarget, expanded && onToggleExpanded ? onToggleExpanded : onClose);
+      })}
       // narrow: over the visible part of the page (--kb-top / --kb-h, lib/viewport.ts), so on iOS the terminal's key
       // bar sits on the keyboard instead of under it; fixed, it is outside #root's safe-area padding, so it keeps clear
       // of a landscape notch itself, as the drawer does

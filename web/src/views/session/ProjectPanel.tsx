@@ -606,7 +606,7 @@ export function ProjectPanel({
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center pl-1">
+        <div className="flex shrink-0 items-center pl-1 lg:hidden">
           <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
         </div>
       </div>

@@ -66,73 +66,95 @@ describe("project-workbench", () => {
     localStorage.clear();
   });
 
-  describe("header project ordering by recent agent activity", () => {
+  describe("header project ordering (3-day natural tier + older by recent activity)", () => {
     const p1 = makeProject("c1", "/workspace/01-alpha", "01-alpha");
     const p2 = makeProject("c2", "/workspace/02-beta", "02-beta");
     const p3 = makeProject("c3", "/workspace/03-gamma", "03-gamma");
+    const p4 = makeProject("c4", "/workspace/04-delta", "04-delta");
+    const p5 = makeProject("c5", "/workspace/05-epsilon", "05-epsilon");
+    const now = Date.parse("2026-12-16T12:00:00Z");
 
-    it("sorts projects by most recent agent updated_at descending and keeps inactive projects in default order", () => {
+    it("keeps projects active within 3 days in natural order on the left, and sorts >3-day projects by recent activity after them", () => {
       const sessions = [
-        makeSession({ session_id: "s-alpha", cwd: "/workspace/01-alpha", updated_at: "2026-12-15T09:00:00Z" }),
-        makeSession({ session_id: "s-gamma-old", cwd: "/workspace/03-gamma", updated_at: "2026-12-15T08:00:00Z" }),
-        makeSession({ session_id: "s-gamma-new", cwd: "/workspace/03-gamma", updated_at: "2026-12-15T11:30:00Z" }),
+        makeSession({ session_id: "s-1", cwd: "/workspace/01-alpha", updated_at: "2026-12-11T10:00:00Z" }), // 5d ago
+        makeSession({ session_id: "s-2", cwd: "/workspace/02-beta", updated_at: "2026-12-15T09:00:00Z" }), // 1d ago (recent)
+        makeSession({ session_id: "s-3", cwd: "/workspace/03-gamma", updated_at: "2026-12-06T10:00:00Z" }), // 10d ago
+        makeSession({ session_id: "s-4", cwd: "/workspace/04-delta", updated_at: "2026-12-16T11:30:00Z" }), // 30m ago (recent)
+        makeSession({ session_id: "s-5", cwd: "/workspace/05-epsilon", updated_at: "2026-12-12T10:00:00Z" }), // 4d ago
       ];
-      const ordered = sortProjectsByRecentActivity([p1, p2, p3], sessions);
-      expect(ordered.map((p) => p.title)).toEqual(["03-gamma", "01-alpha", "02-beta"]);
-    });
-
-    it("does not bump an idle project ahead of a more recently active project merely because state_since changed on read", () => {
-      const sessions = [
-        makeSession({
-          session_id: "s-alpha",
-          cwd: "/workspace/01-alpha",
-          state: "idle",
-          status: "idle",
-          updated_at: "2026-12-15T09:00:00Z",
-          state_since: "2026-12-15T12:00:00Z",
-        }),
-        makeSession({
-          session_id: "s-beta",
-          cwd: "/workspace/02-beta",
-          state: "idle",
-          status: "idle",
-          updated_at: "2026-12-15T11:00:00Z",
-          state_since: "2026-12-15T11:00:00Z",
-        }),
-      ];
-      const ordered = sortProjectsByRecentActivity([p1, p2, p3], sessions);
-      expect(ordered.map((p) => p.title)).toEqual(["02-beta", "01-alpha", "03-gamma"]);
-    });
-
-    it("ranks a newly started running agent or active local launch at the front immediately", () => {
-      const sessions = [
-        makeSession({
-          session_id: "s-alpha",
-          cwd: "/workspace/01-alpha",
-          state: "idle",
-          status: "idle",
-          updated_at: "2026-12-15T11:00:00Z",
-        }),
-        makeSession({
-          session_id: "s-beta",
-          cwd: "/workspace/02-beta",
-          state: "working",
-          status: "working",
-          updated_at: "2026-12-15T10:00:00Z",
-          state_since: "2026-12-15T11:05:00Z",
-        }),
-      ];
-      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions).map((p) => p.title)).toEqual([
+      const ordered = sortProjectsByRecentActivity([p1, p2, p3, p4, p5], sessions, undefined, now);
+      // Recent tier keeps natural order (02-beta before 04-delta despite 04-delta being newer);
+      // older tier sorts by activity descending (05-epsilon 4d, 01-alpha 5d, 03-gamma 10d).
+      expect(ordered.map((p) => p.title)).toEqual([
         "02-beta",
+        "04-delta",
+        "05-epsilon",
         "01-alpha",
         "03-gamma",
       ]);
+    });
 
-      const launching = { "local-gamma": makeLaunch({ id: "local-gamma", cwd: "/workspace/03-gamma", phase: "creating" }) };
-      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions, launching).map((p) => p.title)).toEqual([
+    it("does not promote an idle >3-day project into the recent tier merely because state_since changed on read", () => {
+      const sessions = [
+        makeSession({
+          session_id: "s-alpha",
+          cwd: "/workspace/01-alpha",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-10T09:00:00Z", // 6d ago
+          state_since: "2026-12-16T11:50:00Z", // bumped on read
+        }),
+        makeSession({
+          session_id: "s-beta",
+          cwd: "/workspace/02-beta",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-15T11:00:00Z", // 1d ago
+          state_since: "2026-12-15T11:00:00Z",
+        }),
+      ];
+      const ordered = sortProjectsByRecentActivity([p1, p2, p3], sessions, undefined, now);
+      expect(ordered.map((p) => p.title)).toEqual(["02-beta", "01-alpha", "03-gamma"]);
+    });
+
+    it("promotes a newly started running agent or active local launch into the recent natural-order tier", () => {
+      const sessions = [
+        makeSession({
+          session_id: "s-alpha",
+          cwd: "/workspace/01-alpha",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-15T11:00:00Z", // recent
+        }),
+        makeSession({
+          session_id: "s-beta",
+          cwd: "/workspace/02-beta",
+          state: "idle",
+          status: "idle",
+          updated_at: "2026-12-10T10:00:00Z", // >3d
+        }),
+        makeSession({
+          session_id: "s-gamma",
+          cwd: "/workspace/03-gamma",
+          state: "working",
+          status: "working",
+          updated_at: "2026-12-10T10:00:00Z",
+          state_since: "2026-12-16T11:59:00Z", // just started -> recent
+        }),
+      ];
+      // Recent tier keeps natural order (01-alpha, 03-gamma), followed by older 02-beta.
+      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions, undefined, now).map((p) => p.title)).toEqual([
+        "01-alpha",
         "03-gamma",
         "02-beta",
+      ]);
+
+      // Active launch on 02-beta also brings it back into the recent natural-order tier (01, 02, 03).
+      const launching = { "local-beta": makeLaunch({ id: "local-beta", cwd: "/workspace/02-beta", phase: "creating" }) };
+      expect(sortProjectsByRecentActivity([p1, p2, p3], sessions, launching, now).map((p) => p.title)).toEqual([
         "01-alpha",
+        "02-beta",
+        "03-gamma",
       ]);
     });
   });

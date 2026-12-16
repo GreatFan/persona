@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { getPanel, openPanel, registerDefaultMainProjectProvider, togglePanel, usePanel } from "../../lib/panel";
+import { getPanel, openPanel, registerDefaultMainProjectProvider, usePanel } from "../../lib/panel";
 import {
   projectActivityStatus,
   sortProjectsByRecentActivity,
@@ -7,6 +7,7 @@ import {
   useHeaderProjects,
 } from "../../lib/project-workbench";
 import { useStore } from "../../lib/store";
+import { NARROW, useMedia } from "../../lib/viewport";
 import { sameDirectory } from "../../lib/workspace-directory";
 import { cx } from "../../ui/atoms";
 
@@ -19,7 +20,14 @@ export function MainHeaderProjects() {
     [rawProjects, sessions, launches],
   );
   const panel = usePanel();
-  const didAutoOpen = useRef(false);
+  const narrow = useMedia(NARROW);
+  const lastProjectRef = useRef<{ mid: string; cwd: string; title: string } | null>(null);
+
+  useEffect(() => {
+    if (panel?.kind === "project") {
+      lastProjectRef.current = { mid: panel.mid, cwd: panel.cwd, title: panel.title };
+    }
+  }, [panel]);
 
   useEffect(() => {
     registerDefaultMainProjectProvider(() => {
@@ -29,18 +37,20 @@ export function MainHeaderProjects() {
     return () => registerDefaultMainProjectProvider(null);
   }, [projects]);
 
+  // Keep the right project workbench persistently open on desktop whenever projects exist.
   useEffect(() => {
-    if (didAutoOpen.current || projects.length === 0) return;
-    const first = projects[0];
+    if (narrow || panel || projects.length === 0) return;
+    const saved = lastProjectRef.current;
+    const target =
+      (saved && projects.find((p) => p.mid === saved.mid && sameDirectory(p.cwd, saved.cwd)))
+      ?? projects[0];
     const tm = window.setTimeout(() => {
-      if (didAutoOpen.current) return;
-      didAutoOpen.current = true;
       if (!getPanel()) {
-        openPanel({ kind: "project", mid: first.mid, cwd: first.cwd, title: first.title }, { push: false });
+        openPanel({ kind: "project", mid: target.mid, cwd: target.cwd, title: target.title }, { push: false });
       }
     }, 0);
     return () => window.clearTimeout(tm);
-  }, [projects]);
+  }, [narrow, panel, projects]);
 
   if (projects.length === 0) return null;
   return (
@@ -59,7 +69,10 @@ export function MainHeaderProjects() {
               data-header-project={proj.title}
               aria-pressed={active}
               title={proj.cwd}
-              onClick={() => togglePanel({ kind: "project", mid: proj.mid, cwd: proj.cwd, title: proj.title })}
+              onClick={() => {
+                if (active) return;
+                openPanel({ kind: "project", mid: proj.mid, cwd: proj.cwd, title: proj.title }, { push: false });
+              }}
               className={cx(
                 "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
                 active

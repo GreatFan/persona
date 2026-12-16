@@ -57,7 +57,7 @@ export function rootProjectsFromCards(cards: readonly BoardCard[]): HeaderProjec
   );
   roots.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return cleanProjectTitle(a).localeCompare(cleanProjectTitle(b));
+    return cleanProjectTitle(a).localeCompare(cleanProjectTitle(b), undefined, { numeric: true });
   });
   return roots.map((c) => ({
     id: c.id,
@@ -279,20 +279,29 @@ export function projectLastActivityMs(
   return latest;
 }
 
-/** Sorts header projects by most recent agent activity descending, keeping default order as tie-breaker. */
+export const RECENT_PROJECT_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * Splits header projects into two tiers:
+ * 1. Projects with agent activity within the last 3 days (or an active launch): kept in their natural order on the left.
+ * 2. Projects inactive for more than 3 days (or never active): placed after tier 1, sorted by recent activity descending.
+ */
 export function sortProjectsByRecentActivity(
   projects: readonly HeaderProject[],
   allSessions: readonly Session[],
   launches?: Record<string, AgentLaunch>,
+  now = Date.now(),
 ): HeaderProject[] {
   if (projects.length <= 1) return [...projects];
+  const cutoff = now - RECENT_PROJECT_WINDOW_MS;
   return projects
-    .map((proj, idx) => ({
-      proj,
-      idx,
-      activeAt: projectLastActivityMs(allSessions, proj.mid, proj.cwd, launches),
-    }))
+    .map((proj, idx) => {
+      const activeAt = projectLastActivityMs(allSessions, proj.mid, proj.cwd, launches);
+      return { proj, idx, activeAt, recent: activeAt > 0 && activeAt >= cutoff };
+    })
     .sort((a, b) => {
+      if (a.recent !== b.recent) return a.recent ? -1 : 1;
+      if (a.recent) return a.idx - b.idx;
       if (a.activeAt !== b.activeAt) return b.activeAt - a.activeAt;
       return a.idx - b.idx;
     })
