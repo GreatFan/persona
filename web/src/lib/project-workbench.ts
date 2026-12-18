@@ -329,10 +329,14 @@ export function taskScopedSessions(
 export function headerTasksFromTodos(
   todos: readonly Todo[],
   allSessions: readonly Session[],
-  opts?: { directionId?: string; manager?: string },
+  opts?: { directionId?: string; excludeDirectionIds?: ReadonlySet<string>; manager?: string },
 ): HeaderTask[] {
   const bySid = new Map<string, Session>();
   const byTodo = new Map<string, Session[]>();
+  const todoById = new Map<string, Todo>();
+  for (const td of todos) {
+    if (td?.id) todoById.set(td.id, td);
+  }
   for (const s of allSessions) {
     if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) continue;
     bySid.set(s.session_id, s);
@@ -348,9 +352,15 @@ export function headerTasksFromTodos(
   for (const td of todos) {
     if (!td?.id || td.done_at || isClosedForHistory(td)) continue;
     if (opts?.manager && td.manager && td.manager !== opts.manager) continue;
-    const supervisor = td.supervision?.supervisor || undefined;
-    const origin = td.origin || undefined;
+    const parent = td.part_of ? todoById.get(td.part_of) : undefined;
+    const supervisor = td.supervision?.supervisor || parent?.supervision?.supervisor || undefined;
+    const origin = td.origin || parent?.origin || undefined;
     if (opts?.directionId && supervisor !== opts.directionId && origin !== opts.directionId) continue;
+    if (opts?.excludeDirectionIds && opts.excludeDirectionIds.size > 0) {
+      if ((supervisor && opts.excludeDirectionIds.has(supervisor)) || (origin && opts.excludeDirectionIds.has(origin))) {
+        continue;
+      }
+    }
 
     const activeAgents = (td.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && a.session_id);
     const linkedSet = new Set<string>();
@@ -564,7 +574,12 @@ export function openDefaultHeaderTask() {
   if (getPanel()) return;
   const state = getState();
   const sessions = Object.values(state.sessions ?? {}).flat();
-  const tasks = sortTasksByRecentActivity(headerTasksFromTodos(state.todos ?? [], sessions), sessions, state.launches);
+  const excludeDirectionIds = new Set<string>(state.assistant?.leaders ?? []);
+  const tasks = sortTasksByRecentActivity(
+    headerTasksFromTodos(state.todos ?? [], sessions, { excludeDirectionIds }),
+    sessions,
+    state.launches,
+  );
   const target = tasks.find((t) => Boolean(t.mid && t.cwd)) ?? tasks[0];
   if (!target) return;
   if (target.mid && target.cwd) {

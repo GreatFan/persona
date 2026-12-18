@@ -16,9 +16,14 @@ vi.mock("../../lib/api", async (original) => ({
 
 let mockListed: Session[] = [];
 let mockFull: Session[] = [];
+let mockDirections: Array<{ id: string; secretary?: boolean }> = [];
 vi.mock("../../lib/sessions", () => ({
   useAgentSessions: () => mockListed,
   useFullAgentSessions: () => ({ sessions: mockFull, loaded: true, error: "" }),
+}));
+vi.mock("../../lib/direction-tree", async (original) => ({
+  ...(await original<typeof import("../../lib/direction-tree")>()),
+  useDirectionTree: () => ({ directions: mockDirections }),
 }));
 
 function makeTodo(overrides: Partial<Todo> & { id: string; title: string }): Todo {
@@ -41,6 +46,7 @@ describe("MainHeaderProjects (Persona native open tasks only)", () => {
     reset();
     mockListed = [];
     mockFull = [];
+    mockDirections = [];
     apiMock.mockReset();
 
     const now = Date.now();
@@ -138,7 +144,33 @@ describe("MainHeaderProjects (Persona native open tasks only)", () => {
     expect(buttons.every((el) => !el.draggable)).toBe(true);
   });
 
-  it("filters to the direction's own open tasks inside a Direction Leader chat (no directions in top bar)", () => {
+  it("filters to the direction's own open tasks inside a Direction Leader chat and excludes direction tasks from Main Chat", () => {
+    mockDirections = [
+      { id: "main-sid", secretary: true },
+      { id: "dir-a" },
+      { id: "dir-b" },
+    ];
+    const now = new Date().toISOString();
+    updateTodoCache((cache) => ({
+      todosLoaded: true,
+      todos: [
+        ...cache.todos,
+        makeTodo({
+          id: "todo_main_only",
+          title: "Main Own Task",
+          origin: "main-sid",
+          updated_at: now,
+          agents: [{ machine_id: "mac-1", session_id: "s-main", linked_at: now, cwd: "/workspace/main" }],
+        }),
+      ],
+    }));
+
+    act(() => {
+      root.render(<MainHeaderProjects />);
+    });
+    const mainButtons = [...host.querySelectorAll<HTMLButtonElement>("[data-header-task]")];
+    expect(mainButtons.map((el) => el.dataset.headerTask)).toEqual(["todo_main_only"]);
+
     act(() => {
       root.render(<MainHeaderProjects chatSid="dir-a" isMain={false} />);
     });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useDirectionTree } from "../../lib/direction-tree";
 import { getPanel, openPanel, registerDefaultMainProjectProvider, usePanel } from "../../lib/panel";
 import {
   headerTasksFromTodos,
@@ -34,15 +35,30 @@ export function MainHeaderProjects({ chatSid, isMain = true }: { chatSid?: strin
   const todos = useStore((s) => s.todos);
   const todosLoaded = useStore((s) => s.todosLoaded);
   const launches = useStore((s) => s.launches);
+  const leaders = useStore((s) => s.assistant?.leaders);
+  const directionTree = useDirectionTree();
   const sessions = useAllProjectSessions();
 
   useEffect(() => {
     if (!todosLoaded) void refreshTodos({ coalesce: true });
   }, [todosLoaded]);
 
+  const directionIds = useMemo(() => {
+    const ids = new Set<string>(leaders ?? []);
+    for (const d of directionTree?.directions ?? []) {
+      if (d.id && !d.secretary) ids.add(d.id);
+    }
+    return ids;
+  }, [leaders, directionTree]);
+
   const rawTasks = useMemo(
-    () => headerTasksFromTodos(todos, sessions, { directionId: isMain ? undefined : chatSid }),
-    [todos, sessions, isMain, chatSid],
+    () =>
+      headerTasksFromTodos(
+        todos,
+        sessions,
+        isMain ? { excludeDirectionIds: directionIds } : { directionId: chatSid },
+      ),
+    [todos, sessions, isMain, chatSid, directionIds],
   );
   const tasks = useMemo(
     () => sortTasksByRecentActivity(rawTasks, sessions, launches),

@@ -422,6 +422,16 @@ describe("project-workbench", () => {
 
       const dir1 = headerTasksFromTodos(todos, [sIdle, sRunning], { directionId: "dir-1" });
       expect(dir1.map((t) => t.todoId)).toEqual(["t-1"]);
+
+      const mainOnly = headerTasksFromTodos(
+        [
+          ...todos,
+          makeTodo({ id: "t-main", title: "Main Task", origin: "main-chat" }),
+        ],
+        [sIdle, sRunning],
+        { excludeDirectionIds: new Set(["dir-1", "dir-2"]) },
+      );
+      expect(mainOnly.map((t) => t.todoId)).toEqual(["t-main"]);
     });
 
     it("scopes sessions to the selected task when two tasks share the same directory", () => {
