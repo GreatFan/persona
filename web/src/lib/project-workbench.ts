@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, enc, isAbort } from "./api";
 import { backgroundWork } from "./background-work";
 import { joinPath, type FsListing, type GitStatus } from "./files";
-import { stateOf } from "./format";
+import { sessionTitle, stateOf } from "./format";
 import { defaultManager, MANAGER_HEADER } from "./manager-choice";
 import type { AgentLaunch } from "./new-agent";
 import { getPanel, openPanel } from "./panel";
@@ -125,6 +125,15 @@ function isUnlabeledAgySubagent(s: Session, projectCwd: string): boolean {
 
 export function isSessionRunning(s: Session): boolean {
   return Boolean(s.starting) || stateOf(s) === "working" || Boolean(s.background_working) || Boolean(s.background_waiting) || Boolean(backgroundWork(s));
+}
+
+/** Human-readable label for a project's Agent tab, replacing noisy `[To-do context handoff ...]` titles with `todo.title`. */
+export function projectAgentLabel(s: Session): string {
+  const title = (s.title || "").trim();
+  if (/^\[to-do context handoff\b/i.test(title) && s.todo?.title?.trim()) {
+    return s.todo.title.trim();
+  }
+  return sessionTitle(s);
 }
 
 export type ProjectActivityStatus = "running" | "needs_you" | "idle";

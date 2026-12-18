@@ -22,7 +22,7 @@ func (n *Node) liveSwitch(ctx context.Context, p *assistantProc, launcher string
 	before, key, fp := p.model, p.procKey, p.fingerprint
 	agent, tui := p.agent, p.tui
 	claude := agent == "claude" && !tui && p.cx == nil
-	codex := agent == "codex" && p.cx != nil
+	codex := (agent == "codex" || agent == traexAgent) && p.cx != nil
 	working := p.workingLocked()
 	p.mu.Unlock()
 	if sameTurn(before, execution) && (fp == "" || fp == n.executionFingerprint(launcher, execution)) {

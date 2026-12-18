@@ -423,7 +423,11 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 				return false, false, "", err
 			}
 			if mode != "" {
-				return false, false, "", refusal(proto.CodeModesUnsupported, "Codex 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改", map[string]any{"delivered": "none"})
+				msg := "Codex 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改"
+				if t.agent == traexAgent {
+					msg = "TRAE CLI 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改"
+				}
+				return false, false, "", refusal(proto.CodeModesUnsupported, msg, map[string]any{"delivered": "none"})
 			}
 			if strings.TrimSpace(model) == "" && strings.TrimSpace(effort) == "" {
 				return false, false, "", nil

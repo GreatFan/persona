@@ -1052,3 +1052,67 @@ func TestCodexTerminalNoopReportsChangedFalse(t *testing.T) {
 		t.Fatalf("no-op codex reply=%v typed=%v, want changed=false and nothing typed", res, cxTyped(f))
 	}
 }
+
+func TestTraexTerminalModelSwitch(t *testing.T) {
+	oldWait, oldLook, oldRetry := codexSettingsWait, codexSettingsLook, codexStartingRetry
+	codexSettingsWait, codexSettingsLook, codexStartingRetry = 300*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { codexSettingsWait, codexSettingsLook, codexStartingRetry = oldWait, oldLook, oldRetry })
+
+	n, f, _ := codexNode(t, proto.StatusIdle)
+	// Replace agent with a live traex terminal session backed by ~/.trae/cli/sessions/... rollout.
+	traexRolloutDir := filepath.Join(n.traexHome(), "sessions", "2026", "12", "18")
+	if err := os.MkdirAll(traexRolloutDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	traexRollout := filepath.Join(traexRolloutDir, "rollout-2026-12-18T15-39-49-"+cxID+".jsonl")
+	meta := `{"timestamp":"2026-12-18T07:39:49.000Z","type":"session_meta","payload":{"id":"` + cxID + `","cwd":"/tmp/proj","cli_version":"0.223.0","originator":"traex"}}`
+	turn := `{"timestamp":"2026-12-18T07:39:50.000Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"deepseek-v4.1-flash-1214","reasoning_effort":"medium"}}}`
+	if err := os.WriteFile(traexRollout, []byte(meta+"\n"+turn+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	traexCache := `{"models":[
+{"slug":"DeepSeek-V4.1-Flash-1214","config_name":"deepseek-v4.1-flash-1214","default_reasoning_level":"max","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"max"}]},
+{"slug":"GPT-6.2-Sol","config_name":"gpt-6.2-sol","default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]}]}`
+	if err := os.WriteFile(filepath.Join(n.traexHome(), "models_cache.json"), []byte(traexCache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	a := n.agents[cxID]
+	a.Agent = traexAgent
+	n.agents[cxID] = a
+	n.mu.Unlock()
+	f.setScreen(cxPane, cxEmpty)
+
+	// Session row exposes capabilities.model=true and model efforts resolved via config_name.
+	row := proto.Session{SessionID: cxID, Agent: traexAgent, Capabilities: &proto.SessionCapabilities{Send: true}}
+	n.codexTerminalRow(cxID, &row, quickMeta{})
+	if row.Capabilities.Model == nil || !*row.Capabilities.Model {
+		t.Fatalf("traex capabilities.model = %v, want true", row.Capabilities.Model)
+	}
+	if row.Model != "deepseek-v4.1-flash-1214" || !slices.Equal(row.Efforts, []string{"low", "medium", "high", "max"}) {
+		t.Fatalf("traex row model=%q efforts=%v", row.Model, row.Efforts)
+	}
+
+	// Switching models types /model into the pane and confirms via thread_settings_applied (case-insensitive).
+	f.after(func(c herdrCall) {
+		cmd := str(c.Params["text"])
+		if c.Method == "agent.prompt" && strings.HasPrefix(cmd, "/model ") {
+			line := cxSettingsLine("GPT-6.2-Sol", "high")
+			if fd, err := os.OpenFile(traexRollout, os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = fd.WriteString(line + "\n")
+				_ = fd.Close()
+			}
+		}
+	})
+	res, err := request(t, n, "session.modes", map[string]any{"session_id": cxID, "model": "gpt-6.2-sol", "effort": "high"})
+	if err != nil {
+		t.Fatalf("traex session.modes failed: %v", err)
+	}
+	if res["changed"] != true {
+		t.Fatalf("traex session.modes reply = %v, want changed=true", res)
+	}
+	typed := cxTyped(f)
+	if len(typed) != 1 || typed[0] != "/model gpt-6.2-sol --reasoning=high" {
+		t.Fatalf("traex typed = %v, want [/model gpt-6.2-sol --reasoning=high]", typed)
+	}
+}

@@ -394,3 +394,28 @@ func TestLiveSwitchClearsEffortBackToAuto(t *testing.T) {
 		}
 	})
 }
+
+func TestLiveSwitchTraexAppServer(t *testing.T) {
+	n := &Node{dir: t.TempDir(), home: t.TempDir()}
+	exec1 := modelExecution{Model: "deepseek-v4.1-flash-1214", Effort: "medium", UseEffort: true, Fingerprint: "fp-1", ProcFingerprint: "proc-traex"}
+	exec2 := modelExecution{Model: "gpt-6.2-sol", Effort: "high", UseEffort: true, Fingerprint: "fp-2", ProcFingerprint: "proc-traex"}
+	p := &assistantProc{
+		id:          "traex-conv-1",
+		agent:       traexAgent,
+		launcher:    traexAgent,
+		cx:          &codexConn{},
+		exited:      make(chan struct{}),
+		model:       exec1,
+		procKey:     n.processKey(traexAgent, exec1),
+		fingerprint: n.executionFingerprint(traexAgent, exec1),
+	}
+	if ok := n.liveSwitch(context.Background(), p, traexAgent, exec2); !ok {
+		t.Fatal("expected traex app-server liveSwitch to succeed without restarting")
+	}
+	if p.model.Model != "gpt-6.2-sol" || p.model.Effort != "high" {
+		t.Fatalf("traex process model=%q effort=%q, want gpt-6.2-sol/high", p.model.Model, p.model.Effort)
+	}
+	if p.fingerprint != n.executionFingerprint(traexAgent, exec2) {
+		t.Fatalf("traex process fingerprint was not updated")
+	}
+}

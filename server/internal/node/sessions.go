@@ -377,6 +377,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				}
 			}
 			n.codexPaneControls(&s, rollout)
+		} else if a.Agent == traexAgent {
+			n.codexTerminalRow(id, &s, rollout)
 		} else if a.Agent == "claude" {
 			n.claudeTerminalSpeedRow(&s, rollout)
 		}

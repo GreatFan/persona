@@ -32,7 +32,8 @@ export function canSwitchModel(s: Session | undefined): boolean {
 /** Why the model cannot be switched right now, "" when it can (the node refuses the same cases). Codex applies model
  *  and effort changes to the next turn without interrupting a running one. */
 export function modelBusy(s: Session): string {
-  if (agentId(sessionAgent(s).agent) === "codex") return "";
+  const engine = agentId(sessionAgent(s).agent);
+  if (engine === "codex" || engine === "traex") return "";
   if (s.capabilities?.model && !s.pane_id && (s.source_kind === "claude_desktop" || s.capabilities.plugin_input)) return "";
   const st = activityOf(s);
   return (st === "working" && !backgroundWaiting(s)) || st === "needs_you" ? t("composer.busy") : "";
@@ -51,6 +52,7 @@ export const sessionLauncher = (s: Partial<Pick<Session, "launcher" | "agent" | 
   if (s.launcher) return s.launcher;
   const engine = agentId(sessionAgent(s).agent);
   if (engine === "agy") return "agy";
+  if (engine === "traex") return "traex";
   if (engine !== "codex") {
     return s.source_kind === "claude_desktop" || s.space_kind === "claude_desktop" || s.agent_surface === "desktop"
       ? CLAUDE_DESKTOP_LAUNCHER

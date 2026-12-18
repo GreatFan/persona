@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { fileName } from "../../lib/files";
-import { sessionTitle, stateOf } from "../../lib/format";
+import { stateOf } from "../../lib/format";
 import { deliverLaunch, openNewAgent } from "../../lib/new-agent";
 import {
   activateProjectPreview,
@@ -17,6 +17,7 @@ import {
 import {
   hasActiveProjectLaunch,
   isSessionRunning,
+  projectAgentLabel,
   projectLaunches,
   projectSessions,
   useAllProjectSessions,
@@ -644,7 +645,7 @@ export function ProjectPanel({
               {agents.map((a) => {
                 const active = a.session_id === activeBarKey;
                 const working = isSessionRunning(a);
-                const name = sessionTitle(a);
+                const name = projectAgentLabel(a);
                 return (
                   <button
                     key={a.session_id}

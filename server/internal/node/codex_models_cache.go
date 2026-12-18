@@ -17,6 +17,7 @@ import (
 
 type codexCachedModel struct {
 	Slug              string              `json:"slug"`
+	ConfigName        string              `json:"config_name"`
 	Model             string              `json:"model"`
 	ID                string              `json:"id"`
 	DisplayName       string              `json:"display_name"`
@@ -420,9 +421,14 @@ func readCodexHomeModelEfforts(home string) (map[string]codexModelEfforts, bool)
 	models := make(map[string]codexModelEfforts, len(entries))
 	for _, m := range entries {
 		levels, def, tiers := m.efforts()
-		for _, k := range []string{strings.TrimSpace(m.Slug), strings.TrimSpace(m.Model), strings.TrimSpace(m.ID)} {
+		for _, k := range []string{strings.TrimSpace(m.Slug), strings.TrimSpace(m.ConfigName), strings.TrimSpace(m.Model), strings.TrimSpace(m.ID)} {
 			if k != "" {
 				models[k] = codexModelEfforts{levels: levels, def: def, tiers: tiers}
+				if lower := strings.ToLower(k); lower != k {
+					if _, exists := models[lower]; !exists {
+						models[lower] = codexModelEfforts{levels: levels, def: def, tiers: tiers}
+					}
+				}
 			}
 		}
 	}

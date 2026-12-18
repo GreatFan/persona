@@ -58,6 +58,10 @@ describe("which sessions can switch model", () => {
     expect(modelBusy(session({ state: "needs_you" }))).toContain("正在处理中");
     expect(modelBusy(session({ agent: "codex", status: "working" }))).toBe("");
     expect(modelBusy(session({ agent: "codex", state: "needs_you" }))).toBe("");
+    expect(modelBusy(session({ agent: "traex", status: "working" }))).toBe("");
+    expect(modelBusy(session({ agent: "traex", state: "needs_you" }))).toBe("");
+    expect(canSwitchModel(session({ agent: "traex", pane_id: "w1:p1", capabilities: { send: true, model: true } as Session["capabilities"] }))).toBe(true);
+    expect(sessionLauncher({ agent: "traex" })).toBe("traex");
     expect(
       modelBusy(
         session({

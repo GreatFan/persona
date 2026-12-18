@@ -61,7 +61,7 @@ const codexSettingsMost = 8 << 20
 // codexTerminal is a Codex on the terminal route whose /model takes arguments: the pane to type into, its rollout (where
 // Codex records the change) and the Codex home the rollout is in (its models_cache.json says the efforts of each model).
 type codexTerminal struct {
-	pane, rollout, home string
+	agent, pane, rollout, home string
 }
 
 type codexTerminalSettings struct {
@@ -81,24 +81,40 @@ func (n *Node) codexOnTerminalCtx(ctx context.Context, id string, fresh bool) (t
 	n.mu.Lock()
 	a, live := n.agents[id]
 	n.mu.Unlock()
-	if !live || a.Agent != "codex" || a.PaneID == "" || host.ParsePane(a.PaneID).Kind == host.Botmux {
+	if !live || (a.Agent != "codex" && a.Agent != traexAgent) || a.PaneID == "" || host.ParsePane(a.PaneID).Kind == host.Botmux {
 		return codexTerminal{}, nil, false
 	}
-	_, thread, err := n.codexOwner(id)
-	switch {
-	case err == nil && (thread.joined || thread.parent != ""):
-		return codexTerminal{}, nil, false // driven through its app-server, or a subagent
-	case err != nil && !errors.Is(err, errCodexNoOwner):
-		return codexTerminal{}, nil, false // which session this is, or what runs it, is in doubt
-	}
-	path := n.codexPath(id)
-	if path == "" {
-		return codexTerminal{}, refusal(proto.CodeModesCodexNoRollout, i18n.T(i18n.Default, "rpc-errors.modes_codex_no_rollout"), nil), true
+	var path, home string
+	if a.Agent == traexAgent {
+		if tr, ok := n.traexThread(id); ok && !traexConversation(tr) {
+			return codexTerminal{}, nil, false // a subagent
+		}
+		path = rolloutPath(n.traexHome(), id)
+		if path == "" {
+			path = n.traexPath(id)
+		}
+		if path == "" {
+			return codexTerminal{}, refusal(proto.CodeModesCodexNoRollout, i18n.T(i18n.Default, "rpc-errors.modes_codex_no_rollout"), nil), true
+		}
+		home = cmp.Or(codexHomeOf(path), n.traexHome())
+	} else {
+		_, thread, err := n.codexOwner(id)
+		switch {
+		case err == nil && (thread.joined || thread.parent != ""):
+			return codexTerminal{}, nil, false // driven through its app-server, or a subagent
+		case err != nil && !errors.Is(err, errCodexNoOwner):
+			return codexTerminal{}, nil, false // which session this is, or what runs it, is in doubt
+		}
+		path = n.codexPath(id)
+		if path == "" {
+			return codexTerminal{}, refusal(proto.CodeModesCodexNoRollout, i18n.T(i18n.Default, "rpc-errors.modes_codex_no_rollout"), nil), true
+		}
+		home = codexHomeOf(path)
 	}
 	if !versionAtLeast(n.codexTerminalVersion(ctx, a, path, fresh), codexModelArgsMinVersion) {
 		return codexTerminal{}, refusal(proto.CodeModesCodexVersion, i18n.T(i18n.Default, "rpc-errors.modes_codex_version"), nil), true
 	}
-	return codexTerminal{pane: a.PaneID, rollout: path, home: codexHomeOf(path)}, nil, true
+	return codexTerminal{agent: a.Agent, pane: a.PaneID, rollout: path, home: home}, nil, true
 }
 
 // codexTerminalRow projects the current settings and the choices supported by the terminal thread's model.
@@ -107,13 +123,18 @@ func (n *Node) codexTerminalRow(id string, s *proto.Session, m quickMeta) {
 	if !ok || why != nil || s.Capabilities == nil {
 		return
 	}
+	if t.agent == traexAgent && t.rollout != "" && (m.model == "" || t.rollout != n.transcriptPath(id)) {
+		if st, err := os.Stat(t.rollout); err == nil {
+			m = n.meta(t.rollout, st)
+		}
+	}
 	s.Capabilities.Model = proto.Bool(true)
 	settings := n.codexTerminalSettingsOf(id, t, m)
 	s.Model, s.Effort, s.ServiceTier = cmp.Or(settings.model, s.Model), settings.effort, settings.tier
 	s.Efforts = codexEffortLevels
 	if e, listed := codexModelEffortsIn(t.home, s.Model); listed {
 		s.Efforts = e.levels
-		if n.terminalSpeedAvailable(s) {
+		if t.agent != traexAgent && n.terminalSpeedAvailable(s) {
 			s.ServiceTiers = codexSpeedChoices(e.tiers)
 		}
 	}
@@ -192,8 +213,16 @@ func (n *Node) setCodexTerminalSettings(ctx context.Context, id string, t codexT
 	if model != "" && !proto.ValidModelID(model) {
 		return false, fmt.Errorf("invalid model %q", model)
 	}
-	n.forgetMeta(n.transcriptPath(id)) // a change made at the computer a moment ago counts
-	now := n.codexTerminalSettingsOf(id, t, n.metaOf(id))
+	transcript := n.transcriptPath(id)
+	n.forgetMeta(transcript) // a change made at the computer a moment ago counts
+	nowMeta := n.metaOf(id)
+	if t.agent == traexAgent && t.rollout != "" && t.rollout != transcript {
+		n.forgetMeta(t.rollout)
+		if st, err := os.Stat(t.rollout); err == nil {
+			nowMeta = n.meta(t.rollout, st)
+		}
+	}
+	now := n.codexTerminalSettingsOf(id, t, nowMeta)
 	target, listed := codexModelEffortsIn(t.home, cmp.Or(model, now.model))
 	switch {
 	case effort != "":
@@ -209,7 +238,7 @@ func (n *Node) setCodexTerminalSettings(ctx context.Context, id string, t codexT
 		// thread's effort when the new model takes it, and so does this one.
 		effort = now.effort
 	}
-	if (model == "" || model == now.model) && (effort == "" || effort == now.effort) {
+	if (model == "" || strings.EqualFold(model, now.model)) && (effort == "" || effort == now.effort) {
 		return false, nil // what it runs with already
 	}
 	cmd, err := codexModelArgsCommand(model, effort)
@@ -232,6 +261,9 @@ func (n *Node) applyCodexTerminalSettings(ctx context.Context, id string, t code
 					n.noteModel(id, target.model, "")
 				}
 				n.forgetMeta(n.transcriptPath(id)) // the row shows what Codex just recorded, not a read from before it
+				if t.rollout != "" {
+					n.forgetMeta(t.rollout)
+				}
 				n.notifySessions()
 				return true, nil
 			}
@@ -411,7 +443,7 @@ func codexSettingsRecorded(path string, from int64, target codexTerminalSettings
 			continue
 		}
 		s := l.Payload.Settings
-		if (target.model == "" || s.Model == target.model) &&
+		if (target.model == "" || strings.EqualFold(s.Model, target.model)) &&
 			(target.effort == "" || s.ReasoningEffort != nil && *s.ReasoningEffort == target.effort) &&
 			(target.tier == "" || codexServiceTier(s.ServiceTier) == target.tier) {
 			return true
@@ -571,7 +603,7 @@ func codexExecutableOfPIDs(pids []int) (int, string) {
 		if exe == "" {
 			continue
 		}
-		if filepath.IsAbs(exe) && progName(exe) == "codex" {
+		if filepath.IsAbs(exe) && (progName(exe) == "codex" || progName(exe) == traexAgent || progName(exe) == "traecli") {
 			return pid, exe
 		}
 		if prefixed.exe == "" && isCodexExecutablePath(exe) {
@@ -599,7 +631,10 @@ func isCodexExecutablePath(path string) bool {
 		return false
 	}
 	name := progName(path)
-	return name == "codex" || strings.HasPrefix(name, "codex-") || strings.HasPrefix(name, "codex_")
+	return name == "codex" || strings.HasPrefix(name, "codex-") || strings.HasPrefix(name, "codex_") ||
+		name == traexAgent || name == "traecli" || name == "trae-cli" || name == "trae_cli" ||
+		strings.HasPrefix(name, "traex-") || strings.HasPrefix(name, "traex_") ||
+		strings.HasPrefix(name, "traecli-") || strings.HasPrefix(name, "traecli_")
 }
 
 func codexScriptInArgv(argv []string) string {
@@ -745,5 +780,8 @@ func codexModelEffortsIn(home, model string) (e codexModelEfforts, listed bool) 
 		codexHomeEfforts.byHome[home] = cached
 	}
 	e, listed = cached.models[model]
+	if !listed {
+		e, listed = cached.models[strings.ToLower(model)]
+	}
 	return e, listed
 }

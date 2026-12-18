@@ -4,6 +4,7 @@ import { closePanel, getPanel, openPanel } from "./panel";
 import {
   mergeProjectSessions,
   projectActivityStatus,
+  projectAgentLabel,
   projectSessions,
   refreshHeaderProjects,
   revealLaunchedAgentInSidePanel,
@@ -274,6 +275,17 @@ describe("project-workbench", () => {
 
       const keptWithPick = projectSessions([main, titledExternal, completedSubagent], "mac-1", "/workspace/01-alpha", "sub-1");
       expect(keptWithPick.map((s) => s.session_id)).toContain("sub-1");
+    });
+
+    it("replaces noisy [To-do context handoff ...] titles with todo.title in projectAgentLabel", () => {
+      const handoff = makeSession({
+        session_id: "h-1",
+        title: "[To-do context handoff · internal co",
+        todo: { id: "todo_1", title: "Fix parser regression and open PR" },
+      });
+      expect(projectAgentLabel(handoff)).toBe("Fix parser regression and open PR");
+      const normal = makeSession({ session_id: "n-1", title: "Fix DirectJS" });
+      expect(projectAgentLabel(normal)).toBe("Fix DirectJS");
     });
   });
 

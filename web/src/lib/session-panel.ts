@@ -54,7 +54,7 @@ function panelModel(m: AgentModel, engine: string, current: boolean, s: Session,
   if (current && engine === "claude" && stoppedClaudeModes(s) && sessionSwitches(s).effort) {
     out.effortNote = t("chat-sessiondialogs.next_start_detail");
   }
-  if (current && engine === "codex") {
+  if (current && (engine === "codex" || engine === "traex")) {
     if (sessionSwitches(s).effort) out.effortNote = t("chat-modelpanel.effort_next_turn");
     else if (s.state === "offline" || s.status === "offline") out.effortUnavailable = t("chat-modelpanel.effort_offline");
     else if (s.parent_thread_id) out.effortUnavailable = t("chat-modelpanel.effort_parent");
