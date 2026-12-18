@@ -20,13 +20,13 @@ const PROJECT_OVERLAY_SEL = "[data-project-preview-overlay]";
 const TRIGGER_EVENTS = ["click", "keydown", "submit"] as const;
 
 let projectOverlayHandler: ((item: ProjectPreview) => void) | null = null;
-let defaultMainProjectProvider: (() => { mid: string; cwd: string; title: string } | null) | null = null;
+let defaultMainProjectProvider: (() => { mid: string; cwd: string; title: string; todoId?: string; sid?: string } | null) | null = null;
 
 export function registerProjectOverlayHandler(fn: ((item: ProjectPreview) => void) | null) {
   projectOverlayHandler = fn;
 }
 
-export function registerDefaultMainProjectProvider(fn: (() => { mid: string; cwd: string; title: string } | null) | null) {
+export function registerDefaultMainProjectProvider(fn: (() => { mid: string; cwd: string; title: string; todoId?: string; sid?: string } | null) | null) {
   defaultMainProjectProvider = fn;
 }
 
@@ -210,8 +210,8 @@ export type Panel =
    *  `useMessagePins(mid, sid)` when pinned, or falls back to the carried snapshot so opening from the message menu
    *  works smoothly without pinning first or extra network calls. Session-scoped: closes on conversation switch. */
   | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string }
-  /** A project workbench opened from the Main Chat header pills: Agent / Files / Git tabs on the right + multi-file preview tabs + center Main Chat overlay. */
-  | { kind: "project"; mid: string; cwd: string; title: string; tab?: "agent" | "files" | "git" | "preview"; sid?: string; agentSeq?: number; previews?: ProjectPreviewEntry[]; activePreviewKey?: string; previewSeq?: number };
+  /** A project/task workbench opened from the chat header pills: Agent / Files / Git tabs on the right + multi-file preview tabs + center Main Chat overlay. */
+  | { kind: "project"; mid: string; cwd: string; title: string; todoId?: string; tab?: "agent" | "files" | "git" | "preview"; sid?: string; agentSeq?: number; previews?: ProjectPreviewEntry[]; activePreviewKey?: string; previewSeq?: number };
 
 export type ProjectPreview =
   | Extract<Panel, { kind: "file" }>
@@ -383,7 +383,7 @@ function panelTargetKey(p: Panel): string {
     case "extension":
       return `extension:${p.manager ?? ""}:${p.extension}/${p.ui}`;
     case "project":
-      return `project:${p.mid}:${p.cwd}`;
+      return `project:${p.todoId ?? ""}:${p.mid}:${p.cwd}`;
   }
 }
 
@@ -459,6 +459,8 @@ export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
           mid: first.mid,
           cwd: first.cwd,
           title: first.title,
+          todoId: first.todoId,
+          sid: first.sid,
           tab: "preview",
           previews: [{ key, item: p }],
           activePreviewKey: key,
@@ -558,7 +560,7 @@ export function togglePanel(p: Panel) {
   const sameKind = c && c.kind === p.kind && (
     c.kind === "usage"
     || (c.kind === "extension" && panelTargetKey(c) === panelTargetKey(p))
-    || (c.kind === "project" && p.kind === "project" && c.mid === p.mid && c.cwd === p.cwd)
+    || (c.kind === "project" && p.kind === "project" && panelTargetKey(c) === panelTargetKey(p))
     || (
       c.kind !== "project"
       && "mid" in c && "mid" in p && c.mid === p.mid

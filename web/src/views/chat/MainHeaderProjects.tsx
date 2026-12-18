@@ -1,77 +1,116 @@
 import { useEffect, useMemo, useRef } from "react";
 import { getPanel, openPanel, registerDefaultMainProjectProvider, usePanel } from "../../lib/panel";
 import {
-  projectActivityStatus,
-  sortProjectsByRecentActivity,
+  headerTasksFromTodos,
+  sortTasksByRecentActivity,
+  taskActivityStatus,
   useAllProjectSessions,
-  useHeaderProjects,
+  type HeaderTask,
 } from "../../lib/project-workbench";
-import { useStore } from "../../lib/store";
+import { refreshTodos, useStore } from "../../lib/store";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { sameDirectory } from "../../lib/workspace-directory";
 import { cx } from "../../ui/atoms";
 
-export function MainHeaderProjects() {
-  const rawProjects = useHeaderProjects(true);
-  const sessions = useAllProjectSessions();
+function openHeaderTask(task: HeaderTask) {
+  if (task.mid && task.cwd) {
+    openPanel(
+      {
+        kind: "project",
+        mid: task.mid,
+        cwd: task.cwd,
+        title: task.title,
+        todoId: task.todoId,
+        sid: task.preferredSid,
+      },
+      { push: false },
+    );
+    return;
+  }
+  openPanel({ kind: "task", todo: task.todoId, manager: task.manager }, { push: false });
+}
+
+export function MainHeaderProjects({ chatSid, isMain = true }: { chatSid?: string; isMain?: boolean }) {
+  const todos = useStore((s) => s.todos);
+  const todosLoaded = useStore((s) => s.todosLoaded);
   const launches = useStore((s) => s.launches);
-  const projects = useMemo(
-    () => sortProjectsByRecentActivity(rawProjects, sessions, launches),
-    [rawProjects, sessions, launches],
+  const sessions = useAllProjectSessions();
+
+  useEffect(() => {
+    if (!todosLoaded) void refreshTodos({ coalesce: true });
+  }, [todosLoaded]);
+
+  const rawTasks = useMemo(
+    () => headerTasksFromTodos(todos, sessions, { directionId: isMain ? undefined : chatSid }),
+    [todos, sessions, isMain, chatSid],
+  );
+  const tasks = useMemo(
+    () => sortTasksByRecentActivity(rawTasks, sessions, launches),
+    [rawTasks, sessions, launches],
   );
   const panel = usePanel();
   const narrow = useMedia(NARROW);
-  const lastProjectRef = useRef<{ mid: string; cwd: string; title: string } | null>(null);
+  const lastTaskIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (panel?.kind === "project") {
-      lastProjectRef.current = { mid: panel.mid, cwd: panel.cwd, title: panel.title };
+    if (panel?.kind === "project" && panel.todoId) {
+      lastTaskIdRef.current = panel.todoId;
+    } else if (panel?.kind === "task") {
+      lastTaskIdRef.current = panel.todo;
     }
   }, [panel]);
 
   useEffect(() => {
     registerDefaultMainProjectProvider(() => {
-      const first = projects[0];
-      return first ? { mid: first.mid, cwd: first.cwd, title: first.title } : null;
+      const first = tasks.find((t) => Boolean(t.mid && t.cwd));
+      return first
+        ? { mid: first.mid, cwd: first.cwd, title: first.title, todoId: first.todoId, sid: first.preferredSid }
+        : null;
     });
     return () => registerDefaultMainProjectProvider(null);
-  }, [projects]);
+  }, [tasks]);
 
-  // Keep the right project workbench persistently open on desktop whenever projects exist.
+  // Keep the right task workbench persistently open on desktop whenever open tasks exist.
   useEffect(() => {
-    if (narrow || panel || projects.length === 0) return;
-    const saved = lastProjectRef.current;
+    if (!isMain || narrow || panel || tasks.length === 0) return;
+    const savedId = lastTaskIdRef.current;
     const target =
-      (saved && projects.find((p) => p.mid === saved.mid && sameDirectory(p.cwd, saved.cwd)))
-      ?? projects[0];
+      (savedId && tasks.find((t) => t.todoId === savedId))
+      ?? tasks.find((t) => Boolean(t.mid && t.cwd))
+      ?? tasks[0];
+    if (!target) return;
     const tm = window.setTimeout(() => {
-      if (!getPanel()) {
-        openPanel({ kind: "project", mid: target.mid, cwd: target.cwd, title: target.title }, { push: false });
-      }
+      if (!getPanel()) openHeaderTask(target);
     }, 0);
     return () => window.clearTimeout(tm);
-  }, [narrow, panel, projects]);
+  }, [isMain, narrow, panel, tasks]);
 
-  if (projects.length === 0) return null;
+  if (tasks.length === 0) return null;
   return (
     <>
       <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-line" />
       <div data-header-projects className="flex min-w-0 items-center gap-1.5 overflow-x-auto scrollbar-none">
-        {projects.map((proj) => {
-          const active = panel?.kind === "project" && panel.mid === proj.mid && sameDirectory(panel.cwd, proj.cwd);
-          const status = projectActivityStatus(sessions, proj.mid, proj.cwd, launches);
+        {tasks.map((task) => {
+          const active =
+            panel?.kind === "project"
+              ? panel.todoId
+                ? panel.todoId === task.todoId
+                : Boolean(task.cwd) && panel.mid === task.mid && sameDirectory(panel.cwd, task.cwd)
+              : panel?.kind === "task" && panel.todo === task.todoId;
+          const status = taskActivityStatus(task, sessions, launches);
           const running = status === "running";
           const needsYou = status === "needs_you";
           return (
             <button
-              key={proj.id}
+              key={task.id}
               type="button"
-              data-header-project={proj.title}
+              data-header-project={task.title}
+              data-header-task={task.todoId}
               aria-pressed={active}
-              title={proj.cwd}
+              title={task.cwd || task.title}
               onClick={() => {
                 if (active) return;
-                openPanel({ kind: "project", mid: proj.mid, cwd: proj.cwd, title: proj.title }, { push: false });
+                openHeaderTask(task);
               }}
               className={cx(
                 "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
@@ -97,7 +136,7 @@ export function MainHeaderProjects() {
               ) : (
                 <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", active ? "bg-white/80" : "bg-ink-3/60")} />
               )}
-              <span className="max-w-36 truncate">{proj.title}</span>
+              <span className="max-w-36 truncate">{task.title}</span>
             </button>
           );
         })}

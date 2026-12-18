@@ -8,6 +8,7 @@ import type { AgentLaunch } from "./new-agent";
 import { getPanel, openPanel } from "./panel";
 import { useAgentSessions, useFullAgentSessions } from "./sessions";
 import { getState, subscribe, useStore } from "./store";
+import { isClosedForHistory, type Todo } from "./todos";
 import { directoryKey, sameDirectory } from "./workspace-directory";
 import type { BoardCard, BoardState } from "./workspace-board";
 import type { Session } from "./types";
@@ -18,6 +19,21 @@ export interface HeaderProject {
   cwd: string;
   title: string;
   pinned: boolean;
+}
+
+export interface HeaderTask {
+  id: string;
+  todoId: string;
+  title: string;
+  mid: string;
+  cwd: string;
+  preferredSid?: string;
+  linkedSids: string[];
+  manager?: string;
+  supervisor?: string;
+  origin?: string;
+  updatedAtMs: number;
+  needsYou: boolean;
 }
 
 function normalizeDir(p: string | undefined): string {
@@ -264,6 +280,213 @@ export function projectSessions(
   });
 }
 
+function linkedTodoSessions(
+  allSessions: readonly Session[],
+  todoId: string,
+  linkedSids: ReadonlySet<string>,
+  projectCwd: string,
+  keepSid?: string,
+): Session[] {
+  const matched = allSessions.filter((s) => {
+    if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) return false;
+    if (s.session_id === keepSid) return true;
+    return s.todo?.id === todoId || linkedSids.has(s.session_id);
+  });
+  const topLevel = projectCwd
+    ? matched.filter((s) => s.session_id === keepSid || !isUnlabeledAgySubagent(s, projectCwd))
+    : matched;
+  const list = topLevel.length > 0 ? topLevel : matched;
+  return list.sort((a, b) => {
+    const aWork = isSessionRunning(a) ? 1 : 0;
+    const bWork = isSessionRunning(b) ? 1 : 0;
+    if (aWork !== bWork) return bWork - aWork;
+    const at = Date.parse(a.updated_at || a.state_since || "") || 0;
+    const bt = Date.parse(b.updated_at || b.state_since || "") || 0;
+    return bt - at;
+  });
+}
+
+/** Sessions belonging to a specific Persona Task (Todo), falling back to directory sessions when none are linked yet. */
+export function taskScopedSessions(
+  allSessions: readonly Session[],
+  mid: string,
+  projectCwd: string,
+  todoId?: string,
+  todo?: Todo,
+  keepSid?: string,
+): Session[] {
+  if (!todoId) return projectSessions(allSessions, mid, projectCwd, keepSid);
+  const linked = new Set<string>();
+  for (const a of todo?.agents ?? []) {
+    if (!a.released_at && !a.dismissed_at && a.session_id) linked.add(a.session_id);
+  }
+  const scoped = linkedTodoSessions(allSessions, todoId, linked, projectCwd, keepSid);
+  if (scoped.length > 0) return scoped;
+  return projectSessions(allSessions, mid, projectCwd, keepSid);
+}
+
+/** Extract open Persona Tasks (Todos) for the chat header bar (never includes directions themselves). */
+export function headerTasksFromTodos(
+  todos: readonly Todo[],
+  allSessions: readonly Session[],
+  opts?: { directionId?: string; manager?: string },
+): HeaderTask[] {
+  const bySid = new Map<string, Session>();
+  const byTodo = new Map<string, Session[]>();
+  for (const s of allSessions) {
+    if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) continue;
+    bySid.set(s.session_id, s);
+    const tid = s.todo?.id;
+    if (tid) {
+      const arr = byTodo.get(tid);
+      if (arr) arr.push(s);
+      else byTodo.set(tid, [s]);
+    }
+  }
+
+  const out: HeaderTask[] = [];
+  for (const td of todos) {
+    if (!td?.id || td.done_at || isClosedForHistory(td)) continue;
+    if (opts?.manager && td.manager && td.manager !== opts.manager) continue;
+    const supervisor = td.supervision?.supervisor || undefined;
+    const origin = td.origin || undefined;
+    if (opts?.directionId && supervisor !== opts.directionId && origin !== opts.directionId) continue;
+
+    const activeAgents = (td.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && a.session_id);
+    const linkedSet = new Set<string>();
+    for (const a of activeAgents) linkedSet.add(a.session_id);
+    for (const s of byTodo.get(td.id) ?? []) linkedSet.add(s.session_id);
+
+    const liveLinked: Session[] = [];
+    for (const sid of linkedSet) {
+      const s = bySid.get(sid);
+      if (s) liveLinked.push(s);
+    }
+    liveLinked.sort((a, b) => {
+      const aw = isSessionRunning(a) ? 1 : 0;
+      const bw = isSessionRunning(b) ? 1 : 0;
+      if (aw !== bw) return bw - aw;
+      return sessionRecentActivityMs(b) - sessionRecentActivityMs(a);
+    });
+
+    const agentBySid = new Map(activeAgents.map((a) => [a.session_id, a]));
+    let mid = "";
+    let cwd = "";
+    let preferredSid: string | undefined;
+
+    for (const s of liveLinked) {
+      const dir = normalizeDir(s.workspace_cwd || s.cwd || agentBySid.get(s.session_id)?.cwd);
+      if (dir) {
+        mid = s.machine_id;
+        cwd = dir;
+        preferredSid = s.session_id;
+        break;
+      }
+    }
+    if (!cwd) {
+      for (const a of activeAgents) {
+        const dir = normalizeDir(a.cwd);
+        if (dir && a.machine_id) {
+          mid = a.machine_id;
+          cwd = dir;
+          preferredSid = a.session_id;
+          break;
+        }
+      }
+    }
+    if (!mid && liveLinked[0]) {
+      mid = liveLinked[0].machine_id;
+      preferredSid = liveLinked[0].session_id;
+    } else if (!mid && activeAgents[0]) {
+      mid = activeAgents[0].machine_id;
+      preferredSid = activeAgents[0].session_id;
+    }
+
+    const title = (td.title || "").trim() || td.id;
+    const updatedAtMs = Date.parse(td.updated_at || td.created_at || "") || 0;
+    const needsYou = td.view?.section === "needs_you" || Boolean(td.ask);
+
+    out.push({
+      id: td.id,
+      todoId: td.id,
+      title,
+      mid,
+      cwd,
+      preferredSid,
+      linkedSids: [...linkedSet],
+      manager: td.manager,
+      supervisor,
+      origin,
+      updatedAtMs,
+      needsYou,
+    });
+  }
+
+  out.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  return out;
+}
+
+export function taskActivityStatus(
+  task: HeaderTask,
+  allSessions: readonly Session[],
+  launches?: Record<string, AgentLaunch>,
+): ProjectActivityStatus {
+  if (launches && task.mid && task.cwd && hasActiveProjectLaunch(launches, task.mid, task.cwd)) return "running";
+  const linked = new Set(task.linkedSids);
+  let hasNeedsYou = task.needsYou;
+  for (const s of allSessions) {
+    if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) continue;
+    if (s.todo?.id !== task.todoId && !linked.has(s.session_id)) continue;
+    if (isSessionRunning(s)) return "running";
+    if (stateOf(s) === "needs_you" || Boolean(s.awaits_reply)) hasNeedsYou = true;
+  }
+  return hasNeedsYou ? "needs_you" : "idle";
+}
+
+export function taskLastActivityMs(
+  task: HeaderTask,
+  allSessions: readonly Session[],
+  launches?: Record<string, AgentLaunch>,
+): number {
+  if (launches && task.mid && task.cwd && hasActiveProjectLaunch(launches, task.mid, task.cwd)) return Number.MAX_SAFE_INTEGER;
+  const linked = new Set(task.linkedSids);
+  let latest = task.updatedAtMs;
+  for (const s of allSessions) {
+    if (s.assistant || s.deleted || s.is_subagent || s.folded_under || s.archived) continue;
+    if (s.todo?.id !== task.todoId && !linked.has(s.session_id)) continue;
+    const ts = sessionRecentActivityMs(s);
+    if (ts > latest) latest = ts;
+  }
+  return latest;
+}
+
+/**
+ * Splits header tasks into the same two-tier 3-day window:
+ * 1. Tasks active within the last 3 days (or actively launching): kept in stable natural order on the left.
+ * 2. Tasks inactive for > 3 days: placed after tier 1, sorted by recent activity descending.
+ */
+export function sortTasksByRecentActivity(
+  tasks: readonly HeaderTask[],
+  allSessions: readonly Session[],
+  launches?: Record<string, AgentLaunch>,
+  now = Date.now(),
+): HeaderTask[] {
+  if (tasks.length <= 1) return [...tasks];
+  const cutoff = now - RECENT_PROJECT_WINDOW_MS;
+  return tasks
+    .map((task, idx) => {
+      const activeAt = taskLastActivityMs(task, allSessions, launches);
+      return { task, idx, activeAt, recent: activeAt > 0 && activeAt >= cutoff };
+    })
+    .sort((a, b) => {
+      if (a.recent !== b.recent) return a.recent ? -1 : 1;
+      if (a.recent) return a.idx - b.idx;
+      if (a.activeAt !== b.activeAt) return b.activeAt - a.activeAt;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.task);
+}
+
 export function sessionRecentActivityMs(s: Session): number {
   const updated = Date.parse(s.updated_at || s.work?.turn_at || "") || 0;
   const stateSince = Date.parse(s.state_since || "") || 0;
@@ -337,6 +560,23 @@ export function getCachedHeaderProjects(): HeaderProject[] {
   return cachedProjects;
 }
 
+export function openDefaultHeaderTask() {
+  if (getPanel()) return;
+  const state = getState();
+  const sessions = Object.values(state.sessions ?? {}).flat();
+  const tasks = sortTasksByRecentActivity(headerTasksFromTodos(state.todos ?? [], sessions), sessions, state.launches);
+  const target = tasks.find((t) => Boolean(t.mid && t.cwd)) ?? tasks[0];
+  if (!target) return;
+  if (target.mid && target.cwd) {
+    openPanel(
+      { kind: "project", mid: target.mid, cwd: target.cwd, title: target.title, todoId: target.todoId, sid: target.preferredSid },
+      { push: false },
+    );
+  } else {
+    openPanel({ kind: "task", todo: target.todoId, manager: target.manager }, { push: false });
+  }
+}
+
 function notifyProjects() {
   projectListeners.forEach((fn) => fn());
 }
@@ -344,9 +584,24 @@ function notifyProjects() {
 export function findProjectForDirectory(
   mid: string,
   dir: string | undefined,
-): { mid: string; cwd: string; title: string } | null {
+): { mid: string; cwd: string; title: string; todoId?: string } | null {
   const norm = normalizeDir(dir);
   if (!mid || !norm) return null;
+  const cur = getPanel();
+  if (cur?.kind === "project" && cur.mid === mid && (sameDirectory(norm, cur.cwd) || isNestedUnder(norm, cur.cwd))) {
+    return { mid: cur.mid, cwd: cur.cwd, title: cur.title, todoId: cur.todoId };
+  }
+  // Check open Persona tasks first so newly launched Agents land inside their matching task workbench.
+  const state = getState();
+  const tasks = headerTasksFromTodos(state.todos ?? [], Object.values(state.sessions ?? {}).flat());
+  const taskMatches = tasks.filter(
+    (t) => t.mid === mid && t.cwd && (sameDirectory(norm, t.cwd) || isNestedUnder(norm, t.cwd)),
+  );
+  if (taskMatches.length > 0) {
+    taskMatches.sort((a, b) => b.cwd.length - a.cwd.length);
+    const best = taskMatches[0];
+    return { mid: best.mid, cwd: best.cwd, title: best.title, todoId: best.todoId };
+  }
   const matches = cachedProjects.filter(
     (p) => p.mid === mid && (sameDirectory(norm, p.cwd) || isNestedUnder(norm, p.cwd)),
   );
@@ -356,22 +611,21 @@ export function findProjectForDirectory(
     const best = matches[0];
     return { mid: best.mid, cwd: best.cwd, title: best.title };
   }
-  const cur = getPanel();
-  if (cur?.kind === "project" && cur.mid === mid && (sameDirectory(norm, cur.cwd) || isNestedUnder(norm, cur.cwd))) {
-    return { mid: cur.mid, cwd: cur.cwd, title: cur.title };
-  }
   return null;
 }
 
-function openProjectAgentInSidePanel(proj: { mid: string; cwd: string; title: string }, sid: string) {
+function openProjectAgentInSidePanel(proj: { mid: string; cwd: string; title: string; todoId?: string }, sid: string) {
   const cur = getPanel();
-  const sameProj = cur?.kind === "project" && cur.mid === proj.mid && sameDirectory(cur.cwd, proj.cwd);
+  const sameProj =
+    cur?.kind === "project" &&
+    (proj.todoId ? cur.todoId === proj.todoId : cur.mid === proj.mid && sameDirectory(cur.cwd, proj.cwd));
   openPanel(
     {
       kind: "project",
       mid: proj.mid,
       cwd: proj.cwd,
       title: proj.title,
+      ...(proj.todoId ? { todoId: proj.todoId } : {}),
       tab: "agent",
       sid,
       agentSeq: ++projectAgentSeq,

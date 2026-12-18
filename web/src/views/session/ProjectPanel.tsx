@@ -19,7 +19,7 @@ import {
   isSessionRunning,
   projectAgentLabel,
   projectLaunches,
-  projectSessions,
+  taskScopedSessions,
   useAllProjectSessions,
   useProjectGitCounts,
 } from "../../lib/project-workbench";
@@ -250,6 +250,7 @@ export function ProjectPanel({
   mid,
   cwd,
   title: _title,
+  todoId,
   initialTab = "agent",
   initialSid,
   agentSeq = 0,
@@ -261,6 +262,7 @@ export function ProjectPanel({
   mid: string;
   cwd: string;
   title: string;
+  todoId?: string;
   initialTab?: ProjectTab;
   initialSid?: string;
   agentSeq?: number;
@@ -272,12 +274,25 @@ export function ProjectPanel({
 }) {
   const sessions = useAllProjectSessions();
   const launches = useStore((s) => s.launches);
+  const todo = useStore((s) => (todoId ? s.todos.find((td) => td.id === todoId) : undefined));
   const [pickedSid, setPickedSid] = useState<string | undefined>(initialSid);
-  const agents = useMemo(() => projectSessions(sessions, mid, cwd, pickedSid), [sessions, mid, cwd, pickedSid]);
+  const agents = useMemo(
+    () => taskScopedSessions(sessions, mid, cwd, todoId, todo, pickedSid),
+    [sessions, mid, cwd, todoId, todo, pickedSid],
+  );
   const pendingLaunches = useMemo(() => projectLaunches(launches, mid, cwd), [launches, mid, cwd]);
   const running = useMemo(
     () => agents.some(isSessionRunning) || hasActiveProjectLaunch(launches, mid, cwd),
     [agents, launches, mid, cwd],
+  );
+  const newAgentPreset = useMemo(
+    () => ({
+      machineId: mid,
+      cwd,
+      stayInMain: true,
+      ...(todoId ? { continuation: { todo: { id: todoId, title: todo?.title || _title } } } : {}),
+    }),
+    [mid, cwd, todoId, todo?.title, _title],
   );
 
   const [tab, setTab] = useState<ProjectTab>(
@@ -668,7 +683,7 @@ export function ProjectPanel({
               })}
               <button
                 type="button"
-                onClick={() => openNewAgent({ machineId: mid, cwd, stayInMain: true })}
+                onClick={() => openNewAgent(newAgentPreset)}
                 className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:border-ink-3 hover:text-ink"
               >
                 + 新建
@@ -704,8 +719,8 @@ export function ProjectPanel({
           </>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-            <p className="text-[13px] text-ink-2">当前项目还没有运行中的 Agent</p>
-            <Button tone="primary" icon="plus" onClick={() => openNewAgent({ machineId: mid, cwd, stayInMain: true })}>
+            <p className="text-[13px] text-ink-2">当前任务还没有运行中的 Agent</p>
+            <Button tone="primary" icon="plus" onClick={() => openNewAgent(newAgentPreset)}>
               新建 Agent
             </Button>
           </div>

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closePanel, getPanel, openPanel } from "./panel";
 import {
+  headerTasksFromTodos,
   mergeProjectSessions,
   projectActivityStatus,
   projectAgentLabel,
@@ -9,10 +10,14 @@ import {
   refreshHeaderProjects,
   revealLaunchedAgentInSidePanel,
   sortProjectsByRecentActivity,
+  sortTasksByRecentActivity,
+  taskActivityStatus,
+  taskScopedSessions,
   type HeaderProject,
 } from "./project-workbench";
 import type { AgentLaunch } from "./new-agent";
 import { putLaunch, reset } from "./store";
+import type { Todo } from "./todos";
 import type { Session } from "./types";
 
 const apiMock = vi.fn();
@@ -357,6 +362,92 @@ describe("project-workbench", () => {
 
       expect(getPanel()).toEqual({ kind: "agent", mid: "mac-1", sid: "scratch-sid-7" });
       stop();
+    });
+  });
+
+  describe("native Persona task header helpers", () => {
+    function makeTodo(overrides: Partial<Todo> & { id: string; title: string }): Todo {
+      return {
+        created_at: "2026-12-10T00:00:00Z",
+        updated_at: "2026-12-10T00:00:00Z",
+        agents: [],
+        ...overrides,
+      } as Todo;
+    }
+
+    it("extracts open tasks, excludes closed todos, filters by directionId, and picks running linked session", () => {
+      const sRunning = makeSession({
+        session_id: "s-run",
+        cwd: "/workspace/task-a",
+        state: "working",
+        status: "working",
+        updated_at: "2026-12-18T10:00:00Z",
+        todo: { id: "t-1", title: "Task 1" },
+      });
+      const sIdle = makeSession({
+        session_id: "s-idle",
+        cwd: "/workspace/task-a",
+        state: "idle",
+        status: "idle",
+        updated_at: "2026-12-18T11:00:00Z",
+        todo: { id: "t-1", title: "Task 1" },
+      });
+      const todos: Todo[] = [
+        makeTodo({
+          id: "t-1",
+          title: "Task 1",
+          supervision: { supervisor: "dir-1" } as Todo["supervision"],
+          agents: [
+            { machine_id: "mac-1", session_id: "s-idle", linked_at: "2026-12-18T09:00:00Z", cwd: "/workspace/task-a" },
+            { machine_id: "mac-1", session_id: "s-run", linked_at: "2026-12-18T09:30:00Z", cwd: "/workspace/task-a" },
+          ],
+        }),
+        makeTodo({
+          id: "t-2",
+          title: "Task 2",
+          origin: "dir-2",
+          agents: [{ machine_id: "mac-1", session_id: "s-other", linked_at: "2026-12-18T09:00:00Z", cwd: "/workspace/task-b" }],
+        }),
+        makeTodo({
+          id: "t-done",
+          title: "Closed Task",
+          done_at: "2026-12-18T09:00:00Z",
+        }),
+      ];
+
+      const all = headerTasksFromTodos(todos, [sIdle, sRunning]);
+      expect(all.map((t) => t.todoId)).toEqual(["t-1", "t-2"]);
+      expect(all[0].preferredSid).toBe("s-run");
+      expect(taskActivityStatus(all[0], [sIdle, sRunning])).toBe("running");
+
+      const dir1 = headerTasksFromTodos(todos, [sIdle, sRunning], { directionId: "dir-1" });
+      expect(dir1.map((t) => t.todoId)).toEqual(["t-1"]);
+    });
+
+    it("scopes sessions to the selected task when two tasks share the same directory", () => {
+      const s1 = makeSession({ session_id: "s-1", cwd: "/workspace/shared", todo: { id: "t-1", title: "Task 1" } });
+      const s2 = makeSession({ session_id: "s-2", cwd: "/workspace/shared", todo: { id: "t-2", title: "Task 2" } });
+      const t1 = makeTodo({
+        id: "t-1",
+        title: "Task 1",
+        agents: [{ machine_id: "mac-1", session_id: "s-1", linked_at: "2026-12-18T09:00:00Z", cwd: "/workspace/shared" }],
+      });
+
+      const scoped = taskScopedSessions([s1, s2], "mac-1", "/workspace/shared", "t-1", t1);
+      expect(scoped.map((s) => s.session_id)).toEqual(["s-1"]);
+    });
+
+    it("applies the 3-day two-tier sorting rule to header tasks", () => {
+      const now = Date.parse("2026-12-18T12:00:00Z");
+      const todos: Todo[] = [
+        makeTodo({ id: "t-1", title: "01-old", updated_at: "2026-12-10T10:00:00Z" }),
+        makeTodo({ id: "t-2", title: "02-recent-a", updated_at: "2026-12-17T10:00:00Z" }),
+        makeTodo({ id: "t-3", title: "03-recent-b", updated_at: "2026-12-18T11:00:00Z" }),
+        makeTodo({ id: "t-4", title: "04-older", updated_at: "2026-12-12T10:00:00Z" }),
+      ];
+      const tasks = headerTasksFromTodos(todos, []);
+      const sorted = sortTasksByRecentActivity(tasks, [], undefined, now);
+      expect(sorted.map((t) => t.title)).toEqual(["02-recent-a", "03-recent-b", "04-older", "01-old"]);
     });
   });
 });

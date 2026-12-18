@@ -972,10 +972,11 @@ function body(p: Panel, onClose: () => void) {
     case "project":
       return (
         <ProjectPanel
-          key={`${p.mid}:${p.cwd}`}
+          key={`${p.todoId ?? ""}:${p.mid}:${p.cwd}`}
           mid={p.mid}
           cwd={p.cwd}
           title={p.title}
+          todoId={p.todoId}
           initialTab={p.tab}
           initialSid={p.sid}
           agentSeq={p.agentSeq}

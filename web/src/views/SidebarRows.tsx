@@ -15,7 +15,7 @@ import { firstAndCurrent } from "../lib/persona-nav";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
 import { pickMainChat } from "../lib/handoff";
 import { stripBase } from "../lib/base";
-import { getPanel, openPanel } from "../lib/panel";
+import { getPanel } from "../lib/panel";
 import { href, mainChatHref, parse, routePath, type Route } from "../lib/router";
 import { recordSmartSessionFocus } from "../lib/smart-agent-sort";
 import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
@@ -131,12 +131,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
     if (e.defaultPrevented && main && directPending > 0 && needsYouAutoOpen()) requestDirectWaiting(main.session_id);
     if (plainClick && onToggleAllChats) onToggleAllChats(anchor);
     window.setTimeout(() => {
-      if (!getPanel()) {
-        void import("../lib/project-workbench").then(({ getCachedHeaderProjects }) => {
-          const first = getCachedHeaderProjects()[0];
-          if (first && !getPanel()) openPanel({ kind: "project", mid: first.mid, cwd: first.cwd, title: first.title }, { push: false });
-        });
-      }
+      if (!getPanel()) void import("../lib/project-workbench").then((m) => m.openDefaultHeaderTask());
     }, 0);
   };
   const label = t("sidebar.main_chat");

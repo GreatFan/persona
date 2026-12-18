@@ -6034,7 +6034,7 @@ export const Header = memo(function Header({
           </h1>
         )}
         {!editing && chrome?.beside}
-        {!editing && assistant && main && !chrome && <Suspense fallback={null}><MainHeaderProjects /></Suspense>}
+        {!editing && assistant && (main || direction) && !chrome && <Suspense fallback={null}><MainHeaderProjects chatSid={direction ? session?.session_id : undefined} isMain={Boolean(main)} /></Suspense>}
         {!editing && switchedMachine && session && (
           <span
             data-assistant-execution-machine={session.execution_machine_id}
