@@ -103,7 +103,7 @@ function UnseenResultMark({ small = false }: { small?: boolean }) {
 // its waiting count a badge on it, its state a mark when nothing waits. The shortcut is in its tooltip, not on the row.
 // Its menu (Copy session ID, End…: iOS's long press on the main row) opens on a right click or the menu key.
 // Memoized like SessionRow: a push that leaves the main conversation as it was does not render it again.
-export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, background, onMenu: menuOf, row = false, leading, unarchivedCount, allChatsOpen = false, onToggleAllChats, reg }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** The merged tally while the conversation tree is enabled. */ background?: LeaderCounts; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The pinned row in Persona chats. The drawer uses the compact icon. */ row?: boolean; /** Optional disclosure inside the row highlight container. */ leading?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void; reg?: RegFn }) {
+export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, background, onMenu: menuOf, row = false, leading, trailing, unarchivedCount, allChatsOpen = false, onToggleAllChats, reg }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** The merged tally while the conversation tree is enabled. */ background?: LeaderCounts; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The pinned row in Persona chats. The drawer uses the compact icon. */ row?: boolean; /** Optional disclosure inside the row highlight container. */ leading?: ReactNode; trailing?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void; reg?: RegFn }) {
   const rpgIcons = useRpgRoleIcons();
   const to: Route = { name: "persona" };
   const st = main ? activityOf(main) : undefined;
@@ -164,7 +164,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
         data-main-waiting={pending > 0 ? pending : undefined}
         className={cx(
           "relative z-10 flex items-center gap-2 rounded-row sidebar-row transition-transform duration-150 active:scale-[0.98] [@media(pointer:coarse)]:min-h-11",
-          leading ? "min-w-0 flex-1 pl-1 pr-2" : cx("w-full px-2", active ? CURRENT_ROW : "hover:bg-hover"),
+          leading ? "min-w-0 flex-1 pl-1 pr-2" : trailing ? "min-w-0 flex-1 pl-2 pr-1" : cx("w-full px-2", active ? CURRENT_ROW : "hover:bg-hover"),
         )}
       >
         <span className="relative inline-flex shrink-0">
@@ -190,11 +190,12 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
         )}
       </a>
     );
-    if (!leading) return anchor;
+    if (!leading && !trailing) return anchor;
     return (
-      <div className={cx("group/row relative z-10 flex w-full items-center rounded-row pl-1.5 [@media(pointer:coarse)]:min-h-11", active ? CURRENT_ROW : "hover:bg-hover")}>
+      <div className={cx("group/row relative z-10 flex w-full items-center rounded-row [@media(pointer:coarse)]:min-h-11", Boolean(leading) && "pl-1.5", Boolean(trailing) && "pr-1.5", active ? CURRENT_ROW : "hover:bg-hover")}>
         {leading}
         {anchor}
+        {trailing}
       </div>
     );
   }
@@ -545,6 +546,8 @@ type SessionRowProps = { spawned?: boolean; menuLabel?: string; /** The mark at 
   hideTitleDetail?: boolean;
   /** Optional leading control (such as a direction fold chevron) rendered inside the unified row highlight container. */
   leading?: ReactNode;
+  /** Optional trailing control (such as a flat direction fold chevron) rendered inside the unified row highlight container. */
+  trailing?: ReactNode;
   /** The direction or conversation that supplies the row's progress preview. */
   directionId?: string;
   /** Quiet fallback subtitle (e.g. Highlights reason label) shown only when no draft or active rowLine is present. */
@@ -574,7 +577,7 @@ export function isSplitStagePath(pathname: string, base?: string): boolean {
   return parse(stripBase(pathname, base)).name === "split";
 }
 
-export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, noNativeDrag = false, personaAvatar = false }: SessionRowProps) {
+export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, trailing, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, noNativeDrag = false, personaAvatar = false }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
   // its side sessions' part from their rows when an open chat holds them (#7944): a side seen here shows at once
@@ -1082,6 +1085,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       >
         {leading}
         <span className="min-w-0 flex-1">{link}</span>
+        {trailing}
         {onMenu && menuButton(true)}
       </div>
     );

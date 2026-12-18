@@ -68,7 +68,7 @@ type Props = {
   /** Its name as the row shows it, for the disclosure's label. */
   name: string;
   /** The row #4610 draws for it, or a render function receiving the disclosure control to embed inside its highlight container. */
-  row: React.ReactNode | ((leading: React.ReactNode) => React.ReactNode);
+  row: React.ReactNode | ((leading: React.ReactNode, trailing?: React.ReactNode) => React.ReactNode);
   reg: RegFn;
   hover: (k: string | null) => void;
   go: GoFn;
@@ -83,6 +83,8 @@ type Props = {
   dragHeaderProps?: DragHeaderProps;
   /** Filters out filed sessions already displayed in the top-level Pinned section of this sidebar container. */
   isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean;
+  /** Flush top-level alignment (no left disclosure spacer; place any expand chevron on the trailing edge). */
+  flat?: boolean;
 };
 
 /** A 常驻 row and, with the tree, its disclosure and its tasks. */
@@ -105,7 +107,7 @@ function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragH
   return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} {...p} />;
 }
 
-type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate" | "isHiddenFiledSession">;
+type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate" | "isHiddenFiledSession" | "flat">;
 
 function hasVisibleDirectionChildren(
   node: Direction | undefined,
@@ -126,10 +128,10 @@ export function SidebarMainChatTasks({ node, isHiddenFiledSession, ...p }: MainC
 const CONVERSATION_SLOT = "sidebar-conversation-disclosure flex h-5 shrink-0 items-center justify-center [@media(pointer:coarse)]:h-11";
 const CONVERSATION_SPACER = <span aria-hidden data-conversation-slot="spacer" className={cx(CONVERSATION_SLOT, "invisible")} />;
 
-function drawRow(row: Props["row"], leading: React.ReactNode) {
-  if (typeof row === "function") return row(leading);
-  if (!leading) return row;
-  return <div className="flex items-center">{leading}<div className="min-w-0 flex-1">{row}</div></div>;
+function drawRow(row: Props["row"], leading: React.ReactNode, trailing?: React.ReactNode) {
+  if (typeof row === "function") return row(leading, trailing);
+  if (!leading && !trailing) return row;
+  return <div className="flex items-center">{leading}<div className="min-w-0 flex-1">{row}</div>{trailing}</div>;
 }
 
 export function SidebarConversationRow({ node, reserveSlot, isHiddenFiledSession, ...p }: Omit<Props, "directionTree" | "features" | "dragHeaderProps"> & { node?: Direction; reserveSlot: boolean }) {
@@ -141,7 +143,7 @@ export type SidebarDirectionsSectionProps = {
   directions: readonly SidebarDirectionEntry[];
   label?: string;
   nameOf: (entry: SidebarDirectionEntry) => string;
-  renderRow: (entry: SidebarDirectionEntry) => React.ReactNode | ((leading: React.ReactNode) => React.ReactNode);
+  renderRow: (entry: SidebarDirectionEntry) => React.ReactNode | ((leading: React.ReactNode, trailing?: React.ReactNode) => React.ReactNode);
   reg: RegFn;
   hover: (k: string | null) => void;
   go: GoFn;
@@ -268,6 +270,7 @@ export function SidebarDirectionsSection({
               agentSessions,
               features,
               isHiddenFiledSession,
+              flat,
             };
             if (!canReorder) return <SidebarDirectionRow key={d.id} {...rowProps} />;
             const dragging = activeDrop?.from === d.id;
@@ -391,7 +394,7 @@ function StoreDirectionTasks(p: DirectionTasksProps) {
   return <DirectionTasksView agentSessions={agentSessions} {...p} />;
 }
 
-const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, isHiddenFiledSession, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
+const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, isHiddenFiledSession, flat = false, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
   // only the saved fold (or folded): an open agent under it does not unfold it. Its rows are copies of the Agents list's,
   // which owns the open row (highlight, scroll to it): these register under their own keys and are never the open one
   const [folded, toggle] = useFolded(`direction:${id}`, true);
@@ -421,15 +424,16 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   // action in words (#6214): a bare glyph alone read as a dead "fork" icon.
   const chevron = cx("group/chevron touch-hit relative z-20 rounded-chip text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink group-has-[[aria-current=page]]/row:hover:bg-hover", unified ? CONVERSATION_SLOT : "flex size-5 shrink-0 items-center justify-center [@media(pointer:coarse)]:w-7");
   const foldLabel = folded ? t("sidebar.direction_tasks_expand", { name }) : t("sidebar.direction_tasks_collapse", { name });
-  const disclosure = !convPlacement.showDirectionTodos ? null : hasDisclosure ? (
+  const disclosureBtn = convPlacement.showDirectionTodos && hasDisclosure ? (
     <button type="button" data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-slot={unified ? "disclosure" : undefined} aria-expanded={!folded} aria-controls={unified && !folded ? panelId : undefined} aria-label={foldLabel} title={foldLabel} onClick={toggle} className={chevron}>
       <SidebarFoldChevron open={!folded} size={9} className="opacity-80 transition-transform group-hover/chevron:opacity-100" />
     </button>
-  ) : (
+  ) : null;
+  const disclosure = !convPlacement.showDirectionTodos ? null : disclosureBtn ?? (
     // nothing to open: the name stays in the column of the others
     <span aria-hidden className={cx(chevron, "invisible")} />
   );
-  const header = drawRow(row, disclosure);
+  const header = flat ? drawRow(row, null, disclosureBtn) : drawRow(row, disclosure);
   return (
     <div data-direction={id} className="sidebar-direction">
       {dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}>{header}</div> : unified ? <div onKeyDown={onKeyDown}>{header}</div> : header}
