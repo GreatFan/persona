@@ -517,7 +517,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   if (convMenu?.main && convMenu.s.session_id !== assistant?.main) setConvMenu(null);
   const hasDirections = convPlacement.showPinnedSection && directions.length > 0;
   const hasPinnedChats = convPlacement.showPinnedSection && displayedPinnedChats.length > 0;
-  const hasPinnedSection = hasDirections || hasPinnedChats;
+  const hasPinnedSection = hasPinnedChats;
   const showTagGroups = convPlacement.showTagGroups && hasPinnedTags;
   const showRecent = convPlacement.showRecentSection;
   const hasSubgroups = hasPinnedSection || showTagGroups;
@@ -549,7 +549,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     hover(null);
   }, [hover]);
 
-  const chatRow = (c: Session, showState = false, opts?: { label?: string; leading?: React.ReactNode; noNativeDrag?: boolean; pinned?: boolean }) => {
+  const chatRow = (c: Session, showState = false, opts?: { label?: string; leading?: React.ReactNode; noNativeDrag?: boolean; pinned?: boolean; personaAvatar?: boolean }) => {
     const count = counts.get(c.session_id);
     const derived = derivedByConv.get(c.session_id);
     const hint = directionHint(count, t)
@@ -562,7 +562,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     const hasDerivedPopover = !narrow;
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={chatRoute(c)} go={go}
       label={isDir && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} arrangeId={isDir || isPin ? undefined : c.session_id} hint={hint} hintFull keepTrailing={isDir || Boolean(hint)}
-      showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
+      showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag} personaAvatar={opts?.personaAvatar}
       onRowClick={hasDerivedPopover ? onChatRowClick : undefined} hasPopover={hasDerivedPopover} popoverOpen={derivedPopover?.target.kind === "conversation" && derivedPopover.target.conversation.session_id === c.session_id} />;
   };
   const conversationRow = (c: Session, reserveSlot: boolean, pinned = false) => conversationTreeEnabled
@@ -580,7 +580,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     directionLabel(directionNames, d.id, d.conversation ? conversationTitle(d.conversation) : t("lib-format.untitled_session"));
   const directionRow = (d: SidebarDirectionEntry) => (leading: React.ReactNode) => {
     if (d.conversation) {
-      return chatRow(d.conversation, false, { label: directionName(d), leading, noNativeDrag: canReorderDirections });
+      return chatRow(d.conversation, false, { label: directionName(d), leading, noNativeDrag: canReorderDirections, personaAvatar: true });
     }
     const { machine_id: mid, session_id: sid } = d.external ?? {};
     const key = mid && sid ? `s:${mid}/${sid}` : `j:${d.id}`;
@@ -594,7 +594,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
       state: "idle",
       assistant: !mid || !sid,
     };
-    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={canReorderDirections} />;
+    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={canReorderDirections} personaAvatar />;
   };
 
   const mainChat = {
@@ -715,20 +715,39 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         {(chats || showWorkTabs) && (
           <div data-sidebar-workspace className="mt-2 border-t border-line pt-2">
             {chats && (
-              <div className="mb-1.5 flex items-start gap-0.5">
-                <div className="min-w-0 flex-1">
-                  {narrow ? (
-                    <PersonaRow {...mainChat} row />
-                  ) : (
-                    <SidebarMainChatTasks node={secretary} isHiddenFiledSession={isHiddenFiledSession} row={(leading) => <PersonaRow {...mainChat} row leading={leading} />} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+              <div className="mb-1.5 flex flex-col gap-px">
+                <div className="flex items-start gap-0.5">
+                  <div className="min-w-0 flex-1">
+                    {narrow ? (
+                      <PersonaRow {...mainChat} row />
+                    ) : (
+                      <SidebarMainChatTasks node={secretary} isHiddenFiledSession={isHiddenFiledSession} row={(leading) => <PersonaRow {...mainChat} row leading={leading} />} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+                    )}
+                  </div>
+                  {convPlacement.actions.map((id) =>
+                    id === NAV_CONVERSATION_DISPLAY ? (
+                      <SidebarRowDisplayButton key={id} placementId={id} />
+                    ) : (
+                      <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
+                    ),
                   )}
                 </div>
-                {convPlacement.actions.map((id) =>
-                  id === NAV_CONVERSATION_DISPLAY ? (
-                    <SidebarRowDisplayButton key={id} placementId={id} />
-                  ) : (
-                    <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
-                  ),
+                {hasDirections && (
+                  <SidebarDirectionsSection
+                    flat
+                    directions={directions}
+                    nameOf={directionName}
+                    renderRow={directionRow}
+                    reg={reg}
+                    hover={hover}
+                    go={go}
+                    onNavigate={onNavigate}
+                    onReorder={directionsOrder === "manual" ? onReorderDirections : undefined}
+                    directionTree={directionTree ?? null}
+                    isHiddenFiledSession={isHiddenFiledSession}
+                    activeId={activeDirectionId(directions, revealKey)}
+                    counts={counts}
+                  />
                 )}
               </div>
             )}
@@ -777,22 +796,6 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                             if (sectionId === NAV_CONVERSATION_PINNED_SECTION) {
                               return hasPinnedSection ? (
                                 <div key={sectionId} data-ui-placement={sectionId}>
-                                  {hasDirections && (
-                                    <SidebarDirectionsSection
-                                      directions={directions}
-                                      nameOf={directionName}
-                                      renderRow={directionRow}
-                                      reg={reg}
-                                      hover={hover}
-                                      go={go}
-                                      onNavigate={onNavigate}
-                                      onReorder={directionsOrder === "manual" ? onReorderDirections : undefined}
-                                      directionTree={directionTree ?? null}
-                                      isHiddenFiledSession={isHiddenFiledSession}
-                                      activeId={activeDirectionId(directions, revealKey)}
-                                      counts={counts}
-                                    />
-                                  )}
                                   {hasPinnedChats && (
                                     <div data-pinned-conversations>
                                       <SubHeading label={t("sidebar.pinned_section")} />

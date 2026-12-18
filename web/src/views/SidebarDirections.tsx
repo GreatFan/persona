@@ -164,6 +164,8 @@ export type SidebarDirectionsSectionProps = {
   maxVisible?: number;
   /** Browser-local fold key for whole-section collapse (defaults to `"directions"`). */
   foldKey?: string;
+  /** Render direction rows directly at the parent level without the "Directions" subheading or indentation. */
+  flat?: boolean;
 };
 
 /** Controlled pinned-directions section reusable across default sidebar and web_shells hosts. */
@@ -185,13 +187,15 @@ export function SidebarDirectionsSection({
   counts,
   maxVisible,
   foldKey = DIRECTIONS_FOLD_KEY,
+  flat = false,
 }: SidebarDirectionsSectionProps) {
   const storedMaxVisible = useDirectionsMaxVisible();
   const effectiveMaxVisible = maxVisible ?? storedMaxVisible;
   const holdsActive = Boolean(activeId && directions.some((d) => d.id === activeId));
-  const [sectionFolded, toggleSection] = useFolded(foldKey, false, {
+  const [storedFolded, toggleSection] = useFolded(foldKey, false, {
     holds: holdsActive ? activeId : false,
   });
+  const sectionFolded = flat ? false : storedFolded;
   const [overflowOpen, setOverflowOpen] = useState(false);
   if (overflowOpen && (effectiveMaxVisible <= 0 || directions.length <= effectiveMaxVisible)) {
     setOverflowOpen(false);
@@ -234,26 +238,23 @@ export function SidebarDirectionsSection({
   const sectionTally = sectionCounts && hasFoldedCounts(sectionCounts)
     ? <StateTally chats counts={sectionCounts} />
     : undefined;
-  return (
-    <div data-directions-section="">
-      <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} />
-      <Collapse open={!sectionFolded} sidebarFold>
-        <div
-          className="sidebar-indent"
-          data-conv-rows=""
-          inert={sectionFolded || undefined}
-          onDragLeave={canReorder ? (e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropRef.current) {
-              updateDrop({ ...dropRef.current, over: null });
-            }
-          } : undefined}
-          onMouseOver={canReorder ? (e) => {
-            if (dropRef.current) {
-              e.stopPropagation();
-              hover(null);
-            }
-          } : undefined}
-        >
+  const rowsBody = (
+    <div
+      className={flat ? "flex flex-col gap-px" : "sidebar-indent"}
+      data-conv-rows=""
+      inert={sectionFolded || undefined}
+      onDragLeave={canReorder ? (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropRef.current) {
+          updateDrop({ ...dropRef.current, over: null });
+        }
+      } : undefined}
+      onMouseOver={canReorder ? (e) => {
+        if (dropRef.current) {
+          e.stopPropagation();
+          hover(null);
+        }
+      } : undefined}
+    >
           {visible.map((d) => {
             const rowProps = {
               id: d.id,
@@ -366,6 +367,13 @@ export function SidebarDirectionsSection({
             </button>
           )}
         </div>
+  );
+  if (flat) return <div data-directions-section="">{rowsBody}</div>;
+  return (
+    <div data-directions-section="">
+      <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} />
+      <Collapse open={!sectionFolded} sidebarFold>
+        {rowsBody}
       </Collapse>
     </div>
   );

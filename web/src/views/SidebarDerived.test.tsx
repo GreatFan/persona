@@ -315,20 +315,21 @@ describe("SidebarDerived pinned directions and expansion", () => {
     });
     await settle();
 
+    const workspace = host.querySelector<HTMLElement>("[data-sidebar-workspace]")!;
     const chatsPanel = host.querySelector<HTMLElement>("[data-sidebar-chats-panel]")!;
+    expect(workspace).not.toBeNull();
     expect(chatsPanel).not.toBeNull();
-    expect(chatsPanel.textContent).toContain(t("sidebar.directions"));
-    expect(chatsPanel.textContent).toContain(t("sidebar.recent_chats"));
+    expect(workspace.textContent).not.toContain(t("sidebar.directions"));
 
-    // All pinned directions (including continuation and external direction) remain in Pinned, not flattened or dropped.
-    const pinnedIds = [...chatsPanel.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction);
+    // All directions sit directly below Main Chat at the same top level and expand inline.
+    const pinnedIds = [...workspace.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction);
     expect(pinnedIds).toEqual(["lead-1", "lead-cont", "lead-ext"]);
-    expect(chatsPanel.querySelector('[data-direction="lead-ext"] a[href="/s/mac/ext-agent-1"]')).not.toBeNull();
-    // Pinned continuation stays under Mine -> Pinned rather than spawning a Continuations tab.
+    expect(workspace.querySelector('[data-direction="lead-ext"] a[href="/s/mac/ext-agent-1"]')).not.toBeNull();
+    // Pinned continuation stays in top-level directions rather than spawning a Continuations tab.
     expect(chatsPanel.querySelector('[data-chat-sub-tab="continuations"]')).toBeNull();
 
-    // Disclosure button on the pinned direction expands inline to show tasks and launched agents without opening popover.
-    const dir = chatsPanel.querySelector<HTMLElement>('[data-direction="lead-1"]')!;
+    // Disclosure button on the direction expands inline to show tasks and launched agents without opening popover.
+    const dir = workspace.querySelector<HTMLElement>('[data-direction="lead-1"]')!;
     const expandBtn = dir.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
     expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
     expect(dir.querySelector('a[href^="/todos?id="]')).toBeNull();

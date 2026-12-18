@@ -166,7 +166,7 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     expect(personaRowHrefs().filter((h) => h === "/persona/pin-old")).toHaveLength(1);
   });
 
-  it("renders Directions and Pinned as separate subsections and does not duplicate an active pinned chat into Recent", async () => {
+  it("renders flat top-level directions right after Main Chat without a Directions heading and does not duplicate an active pinned chat into Recent", async () => {
     leaders = ["dir-1"];
     pinnedConversations = [{ conversation_id: "pin-old", machine_id: "hub" }];
     directionTree = {
@@ -178,11 +178,14 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     await renderSidebar({ name: "persona", sid: "pin-old" });
 
     const box = pinnedContainer()!;
-    expect(box.textContent).toContain(t("sidebar.directions"));
+    expect(host.textContent).not.toContain(t("sidebar.directions"));
     expect(box.textContent).toContain(t("sidebar.pinned_section"));
-    const dirIdx = box.textContent!.indexOf(t("sidebar.directions"));
-    const pinIdx = box.textContent!.indexOf(t("sidebar.pinned_section"));
-    expect(dirIdx).toBeGreaterThanOrEqual(0);
+    // Main Chat comes first, followed directly by directions at the same top level.
+    const mainIdx = host.textContent!.indexOf(t("sidebar.main_chat"));
+    const dirIdx = host.textContent!.indexOf("Release Direction");
+    const pinIdx = host.textContent!.indexOf(t("sidebar.pinned_section"));
+    expect(mainIdx).toBeGreaterThanOrEqual(0);
+    expect(dirIdx).toBeGreaterThan(mainIdx);
     expect(pinIdx).toBeGreaterThan(dirIdx);
     // Active pinned chat appears exactly once (in Pinned, not duplicated by activeOffWindow in Recent).
     expect(personaRowHrefs().filter((h) => h === "/persona/pin-old")).toHaveLength(1);

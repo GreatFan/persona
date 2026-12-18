@@ -556,7 +556,9 @@ type SessionRowProps = { spawned?: boolean; menuLabel?: string; /** The mark at 
   /** Session-pinned indicator shown alongside row trailing metadata (used by Highlights). */
   pinned?: boolean;
   /** Disable native anchor/split drag so an outer draggable header owns drag-and-drop reordering. */
-  noNativeDrag?: boolean };
+  noNativeDrag?: boolean;
+  /** Render the assistant avatar icon + title weight matching Main Chat (used for top-level direction rows). */
+  personaAvatar?: boolean };
 
 // Every sessions push re-renders the sidebar and the Agents list, while lib/sessions-delta.ts keeps the object of each
 // session that did not change: a row renders again only when one of its props did. The props compare by identity
@@ -572,7 +574,7 @@ export function isSplitStagePath(pathname: string, base?: string): boolean {
   return parse(stripBase(pathname, base)).name === "split";
 }
 
-export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, noNativeDrag = false }: SessionRowProps) {
+export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, noNativeDrag = false, personaAvatar = false }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
   // its side sessions' part from their rows when an open chat holds them (#7944): a side seen here shows at once
@@ -849,7 +851,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark, its state, the title, then the
           time; a row without the agent's mark keeps the state in its own slot at the start */}
       {style === "cards" && <span aria-hidden className="absolute inset-y-2 left-1 w-1 rounded-full" style={{ background: STRIPE[stripeOf(st, phase, leadActive)] }} />}
-      {rpgIcons && role && !thin && <rpgIcons.RpgRoleIcon role={role} size={20} />}
+      {rpgIcons && role && !thin && !personaAvatar && <rpgIcons.RpgRoleIcon role={role} size={20} />}
       {style === "avatar" ? (
         <span className="relative mt-0.5 flex shrink-0">
           {rpgIcons && role ? <rpgIcons.RpgRoleIcon role={role} size={28} /> : <CodingAgentAvatar session={s} size={28} markSize={26} ring="canvas" />}
@@ -863,6 +865,16 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
               here too and says "Awaiting reply" in green at the row's end, as the phone does, so it never reads as unread */}
           <span className="flex size-3.5 shrink-0 items-center justify-center">{stateMark}</span>
         </>
+      ) : personaAvatar ? (
+        <span className="relative inline-flex shrink-0">
+          {rpgIcons ? <rpgIcons.RpgRoleIcon role="wraith" size={20} /> : <PersonaAvatar size={18} />}
+          {(st === "working" || leadActive) && <PersonaProgressOrbit />}
+          {result ? (
+            <span className="absolute -bottom-1 -right-1 flex rounded-full bg-canvas"><UnseenResultMark small /></span>
+          ) : (st === "needs_you" || unseen) && (
+            <span className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">{stateMark}</span>
+          )}
+        </span>
       ) : chatRow ? (
         // a Persona chat's row reads as an Agent's without the brand mark: its state first (working, unread, else the
         // grey dot), the title, then when it last moved
@@ -965,7 +977,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         // a lead's name reads as a row, even with nothing second to say: the ⋯'s reserved slot must not take the title's
         // place. Drawn here, in place of the plain title, so the name shows once (it was drawn twice, "Per… Per…"). An
         // unread reply takes the Agent rows' unread weight (#13425)
-        <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, active || unread ? "font-medium text-ink" : "text-ink-2")}>
+        <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, personaAvatar || active || unread ? "font-medium text-ink" : "text-ink-2")}>
           {displayTitle}
         </span>
       ) : after ? (
@@ -1065,7 +1077,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
           onMenu ? "pr-1.5 [@media(pointer:coarse)_and_(width<64rem)]:pr-2" : "pr-2",
           active && CURRENT_ROW,
           inFill && "transition-colors",
-          inFill && !active && "hover:bg-hover",
+          (inFill || personaAvatar) && !active && "hover:bg-hover",
         )}
       >
         {leading}
