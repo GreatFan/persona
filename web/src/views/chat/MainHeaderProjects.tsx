@@ -88,7 +88,7 @@ export function MainHeaderProjects({ chatSid, isMain = true }: { chatSid?: strin
 
   // Keep the right task workbench persistently open on desktop whenever open tasks exist.
   useEffect(() => {
-    if (!isMain || narrow || panel || tasks.length === 0) return;
+    if (narrow || panel || tasks.length === 0) return;
     const savedId = lastTaskIdRef.current;
     const target =
       (savedId && tasks.find((t) => t.todoId === savedId))
@@ -99,7 +99,7 @@ export function MainHeaderProjects({ chatSid, isMain = true }: { chatSid?: strin
       if (!getPanel()) openHeaderTask(target);
     }, 0);
     return () => window.clearTimeout(tm);
-  }, [isMain, narrow, panel, tasks]);
+  }, [narrow, panel, tasks]);
 
   if (tasks.length === 0) return null;
   return (

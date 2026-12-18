@@ -353,11 +353,13 @@ export function headerTasksFromTodos(
     if (!td?.id || td.done_at || isClosedForHistory(td)) continue;
     if (opts?.manager && td.manager && td.manager !== opts.manager) continue;
     const parent = td.part_of ? todoById.get(td.part_of) : undefined;
+    const directionId = td.effective_direction_id || td.direction_id || parent?.effective_direction_id || parent?.direction_id || undefined;
     const supervisor = td.supervision?.supervisor || parent?.supervision?.supervisor || undefined;
     const origin = td.origin || parent?.origin || undefined;
-    if (opts?.directionId && supervisor !== opts.directionId && origin !== opts.directionId) continue;
+    const owners = [directionId, supervisor, origin].filter(Boolean) as string[];
+    if (opts?.directionId && !owners.includes(opts.directionId)) continue;
     if (opts?.excludeDirectionIds && opts.excludeDirectionIds.size > 0) {
-      if ((supervisor && opts.excludeDirectionIds.has(supervisor)) || (origin && opts.excludeDirectionIds.has(origin))) {
+      if (owners.some((id) => opts.excludeDirectionIds!.has(id))) {
         continue;
       }
     }

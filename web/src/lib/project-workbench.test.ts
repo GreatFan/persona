@@ -426,12 +426,23 @@ describe("project-workbench", () => {
       const mainOnly = headerTasksFromTodos(
         [
           ...todos,
+          makeTodo({ id: "t-dir-manual", title: "Manual Direction Task", direction_id: "dir-1", effective_direction_id: "dir-1" }),
           makeTodo({ id: "t-main", title: "Main Task", origin: "main-chat" }),
         ],
         [sIdle, sRunning],
         { excludeDirectionIds: new Set(["dir-1", "dir-2"]) },
       );
       expect(mainOnly.map((t) => t.todoId)).toEqual(["t-main"]);
+
+      const dir1WithManual = headerTasksFromTodos(
+        [
+          ...todos,
+          makeTodo({ id: "t-dir-manual", title: "Manual Direction Task", direction_id: "dir-1", effective_direction_id: "dir-1" }),
+        ],
+        [sIdle, sRunning],
+        { directionId: "dir-1" },
+      );
+      expect(dir1WithManual.map((t) => t.todoId).sort()).toEqual(["t-1", "t-dir-manual"]);
     });
 
     it("scopes sessions to the selected task when two tasks share the same directory", () => {
